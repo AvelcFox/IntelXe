@@ -1,4 +1,5 @@
 #include "IntelXePCI.hpp"
+#include "IntelXeFramebuffer.hpp"
 #include "IntelXeDisplayDiagnostics.hpp"
 #include "../Shared/IntelXeConstants.hpp"
 
@@ -92,26 +93,25 @@ bool IntelXePCI::start(IOService *provider) {
     }
 
     // Stage 2.3 / 2.4.1: Read-only BAR0 MMIO mapping and Display/Power Diagnostics
-    IntelXe::DisplayEngineSnapshot snap {};
     if (fMmio.mapBar0(fPciDevice)) {
         XE_LOG("MMIO mapping: ReadOnly (2 MB limit)");
-        if (fMmio.captureDisplaySnapshot(snap)) {
-            IntelXe::IntelXeMMIO::logDisplaySnapshot(snap);
-            const auto hwSnap = IntelXe::IntelXeDisplayDiagnostics::capture(fMmio);
-            IntelXe::IntelXeDisplayDiagnostics::logSnapshot(hwSnap);
+        if (fMmio.captureDisplaySnapshot(fDeSnap)) {
+            IntelXe::IntelXeMMIO::logDisplaySnapshot(fDeSnap);
+            fHwSnap = IntelXe::IntelXeDisplayDiagnostics::capture(fMmio);
+            IntelXe::IntelXeDisplayDiagnostics::logSnapshot(fHwSnap);
 
             setProperty("IntelXe-Stage", "First-Native-Runtime-Diag");
-            setProperty("IntelXe-SnapshotIntegrity", static_cast<uint32_t>(snap.integrity), 8);
-            setProperty("IntelXe-HwDiagIntegrity", static_cast<uint32_t>(hwSnap.snapshotIntegrity), 8);
-            setProperty("IntelXe-TRANS_CONF_A", snap.rawTransConfA, 32);
-            setProperty("IntelXe-TRANS_DDI_FUNC_CTL_A", snap.rawTransDdiFuncCtlA, 32);
-            setProperty("IntelXe-PLANE_CTL_A", snap.rawPlaneCtlA, 32);
-            setProperty("IntelXe-PLANE_STRIDE_A", snap.rawPlaneStrideA, 32);
-            setProperty("IntelXe-PLANE_SIZE_A", snap.rawPlaneSizeA, 32);
-            setProperty("IntelXe-PLANE_SURF_A", snap.rawPlaneSurfA, 32);
-            setProperty("IntelXe-DDI_BUF_CTL_A", snap.rawDdiBufCtlA, 32);
-            if (snap.bytesPerRow.status == IntelXe::ParamStatus::Ok) {
-                setProperty("IntelXe-BytesPerRow", snap.bytesPerRow.value, 32);
+            setProperty("IntelXe-SnapshotIntegrity", static_cast<uint32_t>(fDeSnap.integrity), 8);
+            setProperty("IntelXe-HwDiagIntegrity", static_cast<uint32_t>(fHwSnap.snapshotIntegrity), 8);
+            setProperty("IntelXe-TRANS_CONF_A", fDeSnap.rawTransConfA, 32);
+            setProperty("IntelXe-TRANS_DDI_FUNC_CTL_A", fDeSnap.rawTransDdiFuncCtlA, 32);
+            setProperty("IntelXe-PLANE_CTL_A", fDeSnap.rawPlaneCtlA, 32);
+            setProperty("IntelXe-PLANE_STRIDE_A", fDeSnap.rawPlaneStrideA, 32);
+            setProperty("IntelXe-PLANE_SIZE_A", fDeSnap.rawPlaneSizeA, 32);
+            setProperty("IntelXe-PLANE_SURF_A", fDeSnap.rawPlaneSurfA, 32);
+            setProperty("IntelXe-DDI_BUF_CTL_A", fDeSnap.rawDdiBufCtlA, 32);
+            if (fDeSnap.bytesPerRow.status == IntelXe::ParamStatus::Ok) {
+                setProperty("IntelXe-BytesPerRow", fDeSnap.bytesPerRow.value, 32);
             }
         } else {
             XE_LOG("Display snapshot capture failed; unmapping BAR0 safely");
@@ -133,13 +133,53 @@ bool IntelXePCI::start(IOService *provider) {
     setProperty("IntelXe-BAR2-Size", fBar2.size, 64);
 
     registerService();
+    publishFramebufferChild();
     XE_LOG("AUX transport: Disabled");
     XE_LOG("start() completed successfully (diagnostics ready)");
     return true;
 }
 
+void IntelXePCI::publishFramebufferChild() {
+    char noFbBuf[16] = {};
+    if (PE_parse_boot_argn(IntelXe::kBootArgNoFb, noFbBuf, sizeof(noFbBuf))) {
+        XE_LOG("Framebuffer disabled via boot-arg %s", IntelXe::kBootArgNoFb);
+        return;
+    }
+
+    auto *fb = OSTypeAlloc(IntelXeFramebuffer);
+    if (!fb) {
+        XE_LOG("Failed to allocate IntelXeFramebuffer");
+        return;
+    }
+    if (!fb->init()) {
+        XE_LOG("IntelXeFramebuffer::init() failed");
+        fb->release();
+        return;
+    }
+    if (!fb->attach(this)) {
+        XE_LOG("IntelXeFramebuffer::attach() failed");
+        fb->release();
+        return;
+    }
+    if (!fb->start(this)) {
+        XE_LOG("IntelXeFramebuffer::start() failed");
+        fb->detach(this);
+        fb->release();
+        return;
+    }
+    fb->registerService();
+    fFramebuffer = fb;
+    XE_LOG("IntelXeFramebuffer child service registered");
+}
+
 void IntelXePCI::stop(IOService *provider) {
     XE_LOG("stop() enter; releasing MMIO and PCI resources");
+    if (fFramebuffer) {
+        fFramebuffer->stop(this);
+        fFramebuffer->detach(this);
+        fFramebuffer->release();
+        fFramebuffer = nullptr;
+    }
     fMmio.unmap();
     if (fPciDevice) {
         if (fPciOpen) {

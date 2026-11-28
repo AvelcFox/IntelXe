@@ -1,7 +1,9 @@
 #pragma once
 
+#ifdef KERNEL
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#endif
 #include <stdint.h>
 #include "../Shared/IntelXeTypes.hpp"
 
@@ -34,6 +36,7 @@ struct DisplayEngineSnapshot {
     SnapshotIntegrity integrity            = SnapshotIntegrity::Unavailable;
 };
 
+#ifdef KERNEL
 // Read-only MMIO diagnostic accessor for BAR0 (GTTMMADR: 0..2 MB MMIO region).
 // No write methods exist by design.
 class IntelXeMMIO {
@@ -63,5 +66,6 @@ private:
     static bool isAllowedReadOnlyDisplayReg(uint32_t offset);
     static void decodeAndValidate(DisplayEngineSnapshot &snap);
 };
+#endif
 
 } // namespace IntelXe

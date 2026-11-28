@@ -71,6 +71,10 @@ CPP_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePowerWell.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePPS.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayMode.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeFramebufferMemory.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayEngine.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeFramebuffer.cpp"
 )
 
 rm -rf "${OBJ_DIR}" "${STAGE_DIR}" "${OUT_KEXT}"

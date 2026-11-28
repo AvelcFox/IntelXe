@@ -21,6 +21,10 @@ add_library(IntelXeFramebufferObj OBJECT
     IntelXeFramebuffer/IntelXePowerWell.cpp
     IntelXeFramebuffer/IntelXePPS.cpp
     IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp
+    IntelXeFramebuffer/IntelXeDisplayMode.cpp
+    IntelXeFramebuffer/IntelXeFramebufferMemory.cpp
+    IntelXeFramebuffer/IntelXeDisplayEngine.cpp
+    IntelXeFramebuffer/IntelXeFramebuffer.cpp
 )
 
 target_include_directories(IntelXeFramebufferObj PRIVATE
