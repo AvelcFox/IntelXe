@@ -267,21 +267,59 @@ static void testFullOptInScanoutAndRollback() {
     assert(sm.activeSurfaceCount() == 0 && ggtt.activeAllocationCount() == 0);
 
     // 2. Inject write failure at PLANE_SURF_A -> Recovering -> Failed + rollback
+    // Also verify firmware-enabled TRANS_CONF_A / DDI_BUF_CTL_A are NOT clobbered!
+    mmio.transConf = Regs::kTransConfEnable;
+    mmio.ddiBufCtl = Regs::kDdiBufCtlEnable;
     mmio.failWriteReg = Regs::kPlaneSurfA;
     assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
     assert(pipeline.status().stage == DisplayPipelineStage::Failed);
     assert(!pipeline.status().displayActive);
     assert(pipeline.status().rolledBack);
-    assert(mmio.planeCtl == 0U && mmio.transConf == 0U && mmio.ddiBufCtl == 0U);
+    assert(pipeline.isFaultLatched());
+    assert(mmio.planeCtl == 0U);
+    assert(mmio.transConf == Regs::kTransConfEnable);
+    assert(mmio.ddiBufCtl == Regs::kDdiBufCtlEnable);
     assert(sm.activeSurfaceCount() == 0 && mm.allocatedBytes() == 0);
 
+    // Fault latch prevents infinite retry until explicit resetFaultLatch()
+    mmio.failWriteReg = 0xFFFFFFFFU;
+    assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
+    assert(pipeline.isFaultLatched());
+    pipeline.resetFaultLatch();
+
     // 3. Inject verification failure (PLANE_CTL enable didn't stick) -> never DisplayActive
-    mmio.failWriteReg    = 0xFFFFFFFFU;
     mmio.dropPlaneEnable = true;
     assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
     assert(!pipeline.status().displayActive);
     assert(pipeline.status().rolledBack);
-    assert(mmio.planeCtl == 0U && mmio.transConf == 0U && mmio.ddiBufCtl == 0U);
+    assert(mmio.planeCtl == 0U);
+
+    // 4. Partial GGTT PTE write failure rolls back previously written PTEs
+    class PartialFailGgtt final : public IGgttBackend {
+    public:
+        uint64_t ptes[8] {};
+        bool isWritable() const override { return true; }
+        bool writePte(uint32_t entryIndex, uint64_t pteValue) override {
+            if (entryIndex == 3 && pteValue != 0) {
+                return false; // Fail on 3rd page
+            }
+            if (entryIndex < 8) {
+                ptes[entryIndex] = pteValue;
+            }
+            return true;
+        }
+        bool readPte(uint32_t entryIndex, uint64_t &outPte) const override {
+            outPte = (entryIndex < 8) ? ptes[entryIndex] : 0;
+            return true;
+        }
+        bool flushTlb() override { return true; }
+    } partialGgtt;
+    IntelXeGGTT pGgtt {};
+    assert(pGgtt.initialize(1024ULL * 1024ULL, kGgttPageSize, 1024ULL * 1024ULL, &partialGgtt));
+    GgttRange pr {};
+    assert(pGgtt.allocateRange(16384, kGgttPageSize, pr));
+    assert(!pGgtt.mapContiguous(pr.allocId, 0x100000000ULL, GgttCachePolicy::Uncached));
+    assert(partialGgtt.ptes[1] == 0 && partialGgtt.ptes[2] == 0);
 
     printf("[PASS] 3. Stage E Opt-In Scanout Activation, Failure Injection & Rollback\n");
 }

@@ -197,16 +197,21 @@ AuxStatus IntelXeAUX::performTransaction(const AuxRequest &req, AuxReply &outRep
         outReply.status = AuxStatus::Timeout;
         return AuxStatus::Timeout;
     }
+    const uint32_t w1cClear =
+        (sendCtl & ~Regs::kDpAuxCtlSendBusy) |
+        Regs::kDpAuxCtlDone |
+        Regs::kDpAuxCtlTimeoutError |
+        Regs::kDpAuxCtlReceiveError;
+
     if (ctlSt != AuxStatus::Ok) {
-        // Clear error bits cleanly
-        fMmio->write32(Regs::kDdiAuxCtlA, ctl | Regs::kDpAuxCtlDone |
-                                              Regs::kDpAuxCtlTimeoutError |
-                                              Regs::kDpAuxCtlReceiveError);
+        // Clear W1C sticky status bits without RMW on SEND_BUSY
+        fMmio->write32(Regs::kDdiAuxCtlA, w1cClear);
         outReply.status = ctlSt;
         return ctlSt;
     }
 
     if (rxBytes == 0 || rxBytes > kDpAuxMaxPacketBytes) {
+        fMmio->write32(Regs::kDdiAuxCtlA, w1cClear);
         outReply.status = AuxStatus::MalformedReply;
         return AuxStatus::MalformedReply;
     }
@@ -219,8 +224,8 @@ AuxStatus IntelXeAUX::performTransaction(const AuxRequest &req, AuxReply &outRep
         }
     }
 
-    // Clear DONE status bit
-    fMmio->write32(Regs::kDdiAuxCtlA, ctl | Regs::kDpAuxCtlDone);
+    // Clear DONE W1C bit without RMW on SEND_BUSY
+    fMmio->write32(Regs::kDdiAuxCtlA, w1cClear);
 
     uint8_t rawBuf[kDpAuxMaxPacketBytes] {};
     AuxPacketCodec::unpack(rxWords, rxBytes, rawBuf);

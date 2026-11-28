@@ -90,8 +90,24 @@ public:
     void rollbackHardware(PipeId pipe, TranscoderId tc, DdiId ddi) override;
 
 private:
-    IMmioAccessor *fMmio    = nullptr;
-    bool           fEnabled = false;
+    enum ModifiedBits : uint32_t {
+        kModPipe       = (1U << 0),
+        kModPlane      = (1U << 1),
+        kModTranscoder = (1U << 2),
+        kModDdi        = (1U << 3)
+    };
+
+    IMmioAccessor *fMmio             = nullptr;
+    bool           fEnabled          = false;
+    uint32_t       fModifiedMask     = 0;
+    uint32_t       fSavedPipeSrcSzA  = 0;
+    uint32_t       fSavedPlaneCtlA   = 0;
+    uint32_t       fSavedPlaneStrideA = 0;
+    uint32_t       fSavedPlaneSizeA  = 0;
+    uint32_t       fSavedPlaneSurfA  = 0;
+    uint32_t       fSavedTransDdiFuncA = 0;
+    uint32_t       fSavedTransConfA  = 0;
+    uint32_t       fSavedDdiBufCtlA  = 0;
 };
 
 // Centralized Display Pipeline state machine orchestrating Stages A-E.
@@ -109,6 +125,8 @@ public:
                                 const DisplayHardwareSnapshot &hwSnap,
                                 const DisplayPipelineConfig &cfg);
     void rollback();
+    void resetFaultLatch() { fFaultLatched = false; }
+    bool isFaultLatched() const { return fFaultLatched; }
 
     static const char *stageName(DisplayPipelineStage stage);
     void logDiagnostics(const DisplayEngineSnapshot &deSnap,
@@ -129,6 +147,7 @@ private:
     DisplayPipelineStatus  fStatus {};
     bool                   fCreatedSurface = false;
     bool                   fHwConfigured   = false;
+    bool                   fFaultLatched   = false;
 };
 
 } // namespace IntelXe

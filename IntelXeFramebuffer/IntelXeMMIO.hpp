@@ -59,13 +59,15 @@ public:
     IntelXeMMIO &operator=(const IntelXeMMIO &) = delete;
 
     bool mapBar0(IOPCIDevice *pciDevice);
+    bool enableWritableBar0(IOPCIDevice *pciDevice);
     void unmap();
 
     bool isMapped() const { return fBar0Map != nullptr && fMmioBase != 0; }
+    bool isMappedWritable() const { return fMappedWritable && fBar0RwMap != nullptr && fMmioRwBase != 0; }
     uint64_t mappedLength() const { return fMappedLength; }
 
     void setHardwareWritesEnabled(bool enabled) { fWritesEnabled = enabled; }
-    bool isWritable() const override { return fWritesEnabled && isMapped(); }
+    bool isWritable() const override { return fWritesEnabled && isMappedWritable(); }
 
     bool read32(uint32_t offset, uint32_t &outValue) const override;
     bool write32(uint32_t offset, uint32_t value) override;
@@ -76,11 +78,14 @@ public:
     static void logDisplaySnapshot(const DisplayEngineSnapshot &snap);
 
 private:
-    IOMemoryMap *fBar0Map      = nullptr;
-    uintptr_t    fMmioBase     = 0;
-    uint64_t     fMappedLength = 0;
-    uint64_t     fMmioLimit    = 0;
-    bool         fWritesEnabled = false;
+    IOMemoryMap *fBar0Map        = nullptr;
+    uintptr_t    fMmioBase       = 0;
+    IOMemoryMap *fBar0RwMap      = nullptr;
+    uintptr_t    fMmioRwBase     = 0;
+    uint64_t     fMappedLength   = 0;
+    uint64_t     fMmioLimit      = 0;
+    bool         fMappedWritable = false;
+    bool         fWritesEnabled  = false;
 
     static bool isAllowedReadOnlyDisplayReg(uint32_t offset);
     static bool isAllowedHardwareScanoutReg(uint32_t offset);

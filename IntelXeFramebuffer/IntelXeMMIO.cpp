@@ -48,10 +48,10 @@ bool IntelXeMMIO::mapBar0(IOPCIDevice *pciDevice) {
         return true;
     }
 
-    // Map BAR0 uncached; read-only at MMU page level unless opt-in hardware writes are enabled.
-    const IOOptionBits mapOpts = kIOMapInhibitCache | (fWritesEnabled ? 0 : kIOMapReadOnly);
+    // Always map BAR0 read-only at MMU page level (kIOMapInhibitCache | kIOMapReadOnly).
+    // Writable access requires a separate explicit opt-in via enableWritableBar0().
     IOMemoryMap *map = pciDevice->mapDeviceMemoryWithRegister(
-        IntelXe::kPciBar0Offset, mapOpts);
+        IntelXe::kPciBar0Offset, kIOMapInhibitCache | kIOMapReadOnly);
     if (!map) {
         XE_MMIO_LOG("Failed to map BAR0 (0x%02x)", IntelXe::kPciBar0Offset);
         return false;
@@ -82,7 +82,40 @@ bool IntelXeMMIO::mapBar0(IOPCIDevice *pciDevice) {
     return true;
 }
 
+bool IntelXeMMIO::enableWritableBar0(IOPCIDevice *pciDevice) {
+    if (!pciDevice || !fWritesEnabled) {
+        return false;
+    }
+    if (fBar0RwMap) {
+        return true;
+    }
+    IOMemoryMap *rwMap = pciDevice->mapDeviceMemoryWithRegister(
+        IntelXe::kPciBar0Offset, kIOMapInhibitCache);
+    if (!rwMap) {
+        XE_MMIO_LOG("Failed to create opt-in RW BAR0 mapping");
+        return false;
+    }
+    const IOVirtualAddress vaddr = rwMap->getVirtualAddress();
+    const IOByteCount len = rwMap->getLength();
+    if (vaddr == 0 || len < IntelXe::kMmioRegionSize) {
+        rwMap->release();
+        return false;
+    }
+    fBar0RwMap      = rwMap;
+    fMmioRwBase     = static_cast<uintptr_t>(vaddr);
+    fMappedWritable = true;
+    XE_MMIO_LOG("Opt-in RW BAR0 mapping enabled: vaddr=0x%llx",
+                static_cast<unsigned long long>(fMmioRwBase));
+    return true;
+}
+
 void IntelXeMMIO::unmap() {
+    if (fBar0RwMap) {
+        fBar0RwMap->release();
+        fBar0RwMap = nullptr;
+    }
+    fMmioRwBase     = 0;
+    fMappedWritable = false;
     if (fBar0Map) {
         fBar0Map->release();
         fBar0Map = nullptr;
@@ -202,12 +235,8 @@ bool IntelXeMMIO::read32(uint32_t offset, uint32_t &outValue) const {
 }
 
 bool IntelXeMMIO::write32(uint32_t offset, uint32_t value) {
-    if (!fWritesEnabled) {
-        XE_MMIO_LOG("write32(0x%06x) blocked: read-only policy", offset);
-        return false;
-    }
-    if (!isMapped()) {
-        XE_MMIO_LOG("write32(0x%06x) rejected: BAR0 not mapped", offset);
+    if (!fWritesEnabled || !isMappedWritable()) {
+        XE_MMIO_LOG("write32(0x%06x) blocked: read-only policy or no RW mapping", offset);
         return false;
     }
     if ((offset & 0x3U) != 0) {
@@ -222,14 +251,14 @@ bool IntelXeMMIO::write32(uint32_t offset, uint32_t value) {
     }
 
     volatile uint32_t *reg =
-        reinterpret_cast<volatile uint32_t *>(fMmioBase + offset);
+        reinterpret_cast<volatile uint32_t *>(fMmioRwBase + offset);
     *reg = value;
     __asm__ volatile("" ::: "memory");
     return true;
 }
 
 bool IntelXeMMIO::writeGgttPte64(uint32_t entryIndex, uint64_t pteValue) {
-    if (!fWritesEnabled || !isMapped()) {
+    if (!fWritesEnabled || !isMappedWritable()) {
         return false;
     }
     const uint64_t ggttByteOffset = IntelXe::kGgttOffset + static_cast<uint64_t>(entryIndex) * 8ULL;
@@ -238,7 +267,7 @@ bool IntelXeMMIO::writeGgttPte64(uint32_t entryIndex, uint64_t pteValue) {
         return false;
     }
     volatile uint64_t *pte =
-        reinterpret_cast<volatile uint64_t *>(fMmioBase + ggttByteOffset);
+        reinterpret_cast<volatile uint64_t *>(fMmioRwBase + ggttByteOffset);
     *pte = pteValue;
     __asm__ volatile("" ::: "memory");
     return true;

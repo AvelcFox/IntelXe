@@ -21,8 +21,13 @@ bool IntelXeHardwareDisplayOps::configurePipe(PipeId pipe, uint32_t width, uint3
     if (!isActivationEnabled() || pipe != PipeId::PipeA || width == 0 || height == 0) {
         return false;
     }
+    fMmio->read32(Regs::kPipeSrcSzA, fSavedPipeSrcSzA);
     const uint32_t srcSz = ((width - 1U) << 16) | (height - 1U);
-    return fMmio->write32(Regs::kPipeSrcSzA, srcSz);
+    if (!fMmio->write32(Regs::kPipeSrcSzA, srcSz)) {
+        return false;
+    }
+    fModifiedMask |= kModPipe;
+    return true;
 }
 
 bool IntelXeHardwareDisplayOps::configurePlane(PipeId pipe, const SurfaceDesc &surf,
@@ -30,6 +35,12 @@ bool IntelXeHardwareDisplayOps::configurePlane(PipeId pipe, const SurfaceDesc &s
     if (!isActivationEnabled() || pipe != PipeId::PipeA || !scanout.eligible) {
         return false;
     }
+    fMmio->read32(Regs::kPlaneStrideA, fSavedPlaneStrideA);
+    fMmio->read32(Regs::kPlaneSizeA, fSavedPlaneSizeA);
+    fMmio->read32(Regs::kPlaneCtlA, fSavedPlaneCtlA);
+    fMmio->read32(Regs::kPlaneSurfA, fSavedPlaneSurfA);
+
+    fModifiedMask |= kModPlane;
     if (!fMmio->write32(Regs::kPlaneStrideA, scanout.planeStrideReg)) {
         return false;
     }
@@ -52,6 +63,10 @@ bool IntelXeHardwareDisplayOps::configureTranscoder(TranscoderId tc, const Displ
         mode.width == 0 || mode.height == 0) {
         return false;
     }
+    fMmio->read32(Regs::kTransDdiFuncCtlA, fSavedTransDdiFuncA);
+    fMmio->read32(Regs::kTransConfA, fSavedTransConfA);
+
+    fModifiedMask |= kModTranscoder;
     const uint32_t ddiFunc = Regs::kTransDdiFuncEnable | Regs::kTransDdiModeDpSst;
     if (!fMmio->write32(Regs::kTransDdiFuncCtlA, ddiFunc)) {
         return false;
@@ -67,6 +82,8 @@ bool IntelXeHardwareDisplayOps::configureDdi(DdiId ddi) {
     if (!fMmio->read32(Regs::kDdiBufCtlA, val)) {
         return false;
     }
+    fSavedDdiBufCtlA = val;
+    fModifiedMask |= kModDdi;
     return fMmio->write32(Regs::kDdiBufCtlA, val | Regs::kDdiBufCtlEnable);
 }
 
@@ -92,15 +109,27 @@ void IntelXeHardwareDisplayOps::rollbackHardware(PipeId pipe, TranscoderId tc, D
     if (!isActivationEnabled()) {
         return;
     }
-    if (pipe == PipeId::PipeA) {
-        fMmio->write32(Regs::kPlaneCtlA, 0U);
+    // Restore ONLY units modified by this driver back to pre-existing firmware state.
+    if ((fModifiedMask & kModPlane) && pipe == PipeId::PipeA) {
+        fMmio->write32(Regs::kPlaneCtlA, fSavedPlaneCtlA);
+        fMmio->write32(Regs::kPlaneStrideA, fSavedPlaneStrideA);
+        fMmio->write32(Regs::kPlaneSizeA, fSavedPlaneSizeA);
+        fMmio->write32(Regs::kPlaneSurfA, fSavedPlaneSurfA);
+        // Posting read ensures plane disable/restore is flushed before GGTT/Memory release.
+        uint32_t dummy = 0;
+        fMmio->read32(Regs::kPlaneCtlA, dummy);
     }
-    if (tc == TranscoderId::TranscoderA) {
-        fMmio->write32(Regs::kTransConfA, 0U);
+    if ((fModifiedMask & kModTranscoder) && tc == TranscoderId::TranscoderA) {
+        fMmio->write32(Regs::kTransConfA, fSavedTransConfA);
+        fMmio->write32(Regs::kTransDdiFuncCtlA, fSavedTransDdiFuncA);
     }
-    if (ddi == DdiId::DdiA) {
-        fMmio->write32(Regs::kDdiBufCtlA, 0U);
+    if ((fModifiedMask & kModDdi) && ddi == DdiId::DdiA) {
+        fMmio->write32(Regs::kDdiBufCtlA, fSavedDdiBufCtlA);
     }
+    if ((fModifiedMask & kModPipe) && pipe == PipeId::PipeA) {
+        fMmio->write32(Regs::kPipeSrcSzA, fSavedPipeSrcSzA);
+    }
+    fModifiedMask = 0;
 }
 
 // --- IntelXeDisplayPipeline ---
@@ -185,12 +214,18 @@ bool IntelXeDisplayPipeline::failAndRecover(const char *reason, const DisplayPip
     fStatus.stage         = DisplayPipelineStage::Failed;
     fStatus.displayActive = false;
     fStatus.rolledBack    = true;
+    fFaultLatched         = true;
     return false;
 }
 
 bool IntelXeDisplayPipeline::executeScanoutPipeline(const DisplayEngineSnapshot &deSnap,
                                                     const DisplayHardwareSnapshot &hwSnap,
                                                     const DisplayPipelineConfig &cfg) {
+    if (fFaultLatched) {
+        fStatus.stage         = DisplayPipelineStage::Failed;
+        fStatus.failureReason = "hardware_fault_latched";
+        return false;
+    }
     if (!fSurfMgr || !fSurfMgr->isInitialized() || !fAux) {
         fStatus.stage         = DisplayPipelineStage::Failed;
         fStatus.failureReason = "subsystems_not_attached";

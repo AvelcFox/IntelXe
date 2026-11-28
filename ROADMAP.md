@@ -24,6 +24,7 @@ Target platform:
 | Stage C: Combo PHY & DDI Model | `IntelXePHY.*` | Done (HW MMIO disabled) | `test_display_pipeline` | Not tested on physical macOS |
 | Stage D: Display Pipeline State Machine | `IntelXeDisplayPipeline.*` | Done (rollback verified) | `test_display_pipeline` | Not tested on physical macOS |
 | Stage E: First Hardware Scanout (SW/Opt-In) | `IntelXeAUX.*`, `IntelXeGGTT.*`, `IntelXeSurfaceManager.*`, `IntelXeDisplayPipeline.*` | Done (opt-in gated) | `test_hardware_scanout` (3/3) | Not tested on physical macOS |
+| Stage E.1: Hardware Activation Safety Audit | `IntelXeMMIO.*`, `IntelXeAUX.*`, `IntelXeGGTT.*`, `IntelXeDisplayPipeline.*`, `IntelXeFramebuffer.cpp` | Done (RW split, W1C, GOP reserve, fault latch, saved-state rollback) | `test_hardware_scanout`, `test_display_pipeline` | Not tested on physical macOS |
 | IOFramebuffer & Software Backend | `IntelXeFramebuffer.*`, `IntelXeDisplayBackend.*`, `IntelXeFramebufferMemory.*` | Done | `test_framebuffer` (6/6), 387/387 KPI resolved | Not tested on physical macOS |
 
 ---

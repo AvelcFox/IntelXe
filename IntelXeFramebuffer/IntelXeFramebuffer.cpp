@@ -116,8 +116,9 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         return kIOReturnNoMemory;
     }
 
-    // Initialize GPU memory & GGTT subsystems (GGTT hardware backend remains read-only/disabled)
-    if (fGgtt.initialize(IntelXe::kGgttMaxApertureBytes, IntelXe::kGgttPageSize,
+    // Initialize GPU memory & GGTT subsystems (GGTT hardware backend remains read-only/disabled;
+    // reserve low 32 MB of GGTT to protect any active UEFI GOP framebuffer at offset 0).
+    if (fGgtt.initialize(IntelXe::kGgttMaxApertureBytes, 32ULL * 1024ULL * 1024ULL,
                          IntelXe::kExpectedGmadrSize, &fHwGgttBackend) &&
         fMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, &fGgtt) &&
         fSurfMgr.initialize(&fMemMgr)) {
@@ -140,8 +141,9 @@ IOReturn IntelXeFramebuffer::enableController(void) {
     }
 
     int hwScanoutOptIn = 0;
-    PE_parse_boot_argn(IntelXe::kBootArgHwScanout, &hwScanoutOptIn, sizeof(hwScanoutOptIn));
-    setProperty("IntelXeFB-HwScanoutOptIn", hwScanoutOptIn != 0);
+    const bool hasOptInArg =
+        PE_parse_boot_argn(IntelXe::kBootArgHwScanout, &hwScanoutOptIn, sizeof(hwScanoutOptIn));
+    setProperty("IntelXeFB-HwScanoutOptIn", hasOptInArg && hwScanoutOptIn == 1);
     setProperty("IntelXeFB-Backend", "SoftwareBuffer");
     setProperty("IntelXeFB-Width", active->width, 32);
     setProperty("IntelXeFB-Height", active->height, 32);

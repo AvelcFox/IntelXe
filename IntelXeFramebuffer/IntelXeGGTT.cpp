@@ -41,9 +41,17 @@ bool IntelXeHardwareGgttBackend::readPte(uint32_t entryIndex, uint64_t &outPte) 
 }
 
 bool IntelXeHardwareGgttBackend::flushTlb() {
-    // TLB invalidation MMIO sequence on TGL requires verified GAM/GFX_FLSH_CNTL;
-    // return true only when writable in opt-in mode after PTE writes.
-    return isWritable();
+#ifdef KERNEL
+    if (!isWritable()) {
+        return false;
+    }
+    // Posting read on entry 0 ensures PCIe posted writes to GGTT PTEs are flushed.
+    // Full GFX_FLSH_CNTL (0x101008) / GAM TLB invalidation requires hardware verification.
+    uint64_t dummy = 0;
+    return fMmio->readGgttPte64(0, dummy);
+#else
+    return false;
+#endif
 }
 
 // --- MockGgttBackend ---
@@ -327,15 +335,22 @@ bool IntelXeGGTT::mapContiguous(uint32_t allocId, uint64_t cpuPhysBase, GgttCach
     for (uint32_t i = 0; i < range->pageCount; ++i) {
         const uint64_t pagePhys = cpuPhysBase + (static_cast<uint64_t>(i) << kGgttPageShift);
         uint64_t pte = 0;
-        if (!encodePte(pagePhys, cache, true, pte)) {
-            return false;
-        }
-        if (!fBackend->writePte(range->startEntry + i, pte)) {
+        if (!encodePte(pagePhys, cache, true, pte) ||
+            !fBackend->writePte(range->startEntry + i, pte)) {
+            for (uint32_t j = 0; j < i; ++j) {
+                fBackend->writePte(range->startEntry + j, 0ULL);
+            }
+            if (i > 0) {
+                fBackend->flushTlb();
+            }
             return false;
         }
     }
 
     if (!fBackend->flushTlb()) {
+        for (uint32_t j = 0; j < range->pageCount; ++j) {
+            fBackend->writePte(range->startEntry + j, 0ULL);
+        }
         return false;
     }
     range->mapped = true;
@@ -361,15 +376,22 @@ bool IntelXeGGTT::mapPages(uint32_t allocId, const uint64_t *cpuPhysPages, size_
 
     for (size_t i = 0; i < pageCount; ++i) {
         uint64_t pte = 0;
-        if (!encodePte(cpuPhysPages[i], cache, true, pte)) {
-            return false;
-        }
-        if (!fBackend->writePte(range->startEntry + static_cast<uint32_t>(i), pte)) {
+        if (!encodePte(cpuPhysPages[i], cache, true, pte) ||
+            !fBackend->writePte(range->startEntry + static_cast<uint32_t>(i), pte)) {
+            for (size_t j = 0; j < i; ++j) {
+                fBackend->writePte(range->startEntry + static_cast<uint32_t>(j), 0ULL);
+            }
+            if (i > 0) {
+                fBackend->flushTlb();
+            }
             return false;
         }
     }
 
     if (!fBackend->flushTlb()) {
+        for (size_t j = 0; j < pageCount; ++j) {
+            fBackend->writePte(range->startEntry + static_cast<uint32_t>(j), 0ULL);
+        }
         return false;
     }
     range->mapped = true;

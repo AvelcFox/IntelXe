@@ -252,6 +252,7 @@ static void testDisplayPipelineOrchestration() {
 
     // Failure at AUX stage (hardware AUX disabled) triggers automatic rollback
     IntelXeAUX hwAux {};
+    pipeline.resetFaultLatch();
     assert(pipeline.attachSubsystems(&sm, &hwAux, &hwOps));
     assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
     assert(pipeline.status().rolledBack);
@@ -268,6 +269,7 @@ static void testDisplayPipelineOrchestration() {
     assert(roMm.initialize(64ULL * 1024ULL * 1024ULL, &roGgtt));
     IntelXeSurfaceManager roSm {};
     assert(roSm.initialize(&roMm));
+    pipeline.resetFaultLatch();
     assert(pipeline.attachSubsystems(&roSm, &aux, &hwOps));
     assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
     assert(pipeline.status().rolledBack);
