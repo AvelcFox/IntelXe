@@ -1,0 +1,137 @@
+name: Native macOS KEXT Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "IntelXeFramebuffer/**"
+      - "Shared/**"
+      - "tests/**"
+      - "scripts/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/macos-kext-build.yml"
+  pull_request:
+    paths:
+      - "IntelXeFramebuffer/**"
+      - "Shared/**"
+      - "tests/**"
+      - "scripts/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/macos-kext-build.yml"
+
+jobs:
+  linux-build-and-tests:
+    name: Linux Mach-O Objects & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone MacKernelSDK
+        run: |
+          mkdir -p external
+          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git external/MacKernelSDK
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build
+
+      - name: Build Mach-O object files
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build
+
+      - name: Run host unit tests (EDID, AUX, PowerWell/PPS/CDCLK)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra IntelXeFramebuffer/IntelXeEDID.cpp tests/test_edid.cpp -o build/test_edid
+          clang++ -std=c++17 -Wall -Wextra IntelXeFramebuffer/IntelXeAUX.cpp tests/test_aux.cpp -o build/test_aux
+          clang++ -std=c++17 -Wall -Wextra IntelXeFramebuffer/IntelXePowerWell.cpp IntelXeFramebuffer/IntelXePPS.cpp IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp tests/test_power_pps.cpp -o build/test_power_pps
+          ./build/test_edid
+          ./build/test_aux
+          ./build/test_power_pps
+
+  macos-kext-build:
+    name: Native macOS 15 x86_64 KEXT Build
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone MacKernelSDK
+        run: |
+          mkdir -p external
+          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git external/MacKernelSDK
+
+      - name: Inspect macOS environment & SDK libraries
+        run: |
+          mkdir -p build
+          SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+          SDK_VER="$(xcrun --sdk macosx --show-sdk-version)"
+          {
+            echo "Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Runner OS: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+            echo "uname: $(uname -a)"
+            echo "xcode-select: $(xcode-select -p)"
+            echo "MacKernelSDK commit: $(git -C external/MacKernelSDK rev-parse --short HEAD)"
+          } | tee build/environment-report.txt
+
+          {
+            echo "clang: $(clang --version | head -n 1)"
+            echo "clang++: $(clang++ --version | head -n 1)"
+            echo "ld: $(ld -v 2>&1 | head -n 1)"
+            echo "SDK Path: ${SDK_PATH}"
+            echo "SDK Version: ${SDK_VER}"
+            ls -la "${SDK_PATH}/usr/lib/libkmod"* "${SDK_PATH}/usr/lib/libcc_kext"* 2>&1 || true
+          } | tee build/toolchain-manifest.txt
+
+      - name: Build IntelXeFramebuffer.kext
+        run: |
+          chmod +x scripts/build_macos_kext.sh
+          ./scripts/build_macos_kext.sh
+
+      - name: Inspect Mach-O, symbols, Info.plist and kmutil
+        if: success()
+        run: |
+          BIN="build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer"
+          PLIST="build/IntelXeFramebuffer.kext/Contents/Info.plist"
+          file "${BIN}" | tee build/file.txt
+          otool -hv "${BIN}" | tee build/otool-hv.txt
+          otool -L "${BIN}" | tee build/otool-L.txt
+          nm -u "${BIN}" | tee build/nm-u.txt
+          plutil -lint "${PLIST}" | tee build/plutil-lint.txt
+          kmutil inspect --bundle-path build/IntelXeFramebuffer.kext 2>&1 | tee build/kmutil-inspect.txt || true
+
+      - name: Generate SHA-256 checksums
+        if: always()
+        run: |
+          shasum -a 256 \
+            CMakeLists.txt \
+            scripts/build_macos_kext.sh \
+            Shared/*.hpp \
+            IntelXeFramebuffer/*.hpp \
+            IntelXeFramebuffer/*.cpp \
+            IntelXeFramebuffer/*.c \
+            IntelXeFramebuffer/Info.plist \
+            build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer \
+            build/IntelXeFramebuffer.kext/Contents/Info.plist \
+            2>/dev/null > build/checksums.sha256 || true
+
+      - name: Upload KEXT & build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IntelXeFramebuffer-macos15-x86_64
+          retention-days: 14
+          path: |
+            build/IntelXeFramebuffer.kext/
+            build/build.log
+            build/file.txt
+            build/otool-hv.txt
+            build/otool-L.txt
+            build/nm-u.txt
+            build/plutil-lint.txt
+            build/kmutil-inspect.txt
+            build/environment-report.txt
+            build/toolchain-manifest.txt
+            build/checksums.sha256
