@@ -14,88 +14,112 @@ bool IntelXePCI::init(OSDictionary *dictionary) {
     if (!IOService::init(dictionary)) {
         return false;
     }
+    XE_LOG("KEXT initialized (IntelXePCI::init)");
     return true;
 }
 
 IOService *IntelXePCI::probe(IOService *provider, SInt32 *score) {
+    XE_LOG("probe() enter");
+
     char bootArgBuf[16] = {};
     if (PE_parse_boot_argn(IntelXe::kBootArgDisable, bootArgBuf, sizeof(bootArgBuf))) {
-        XE_LOG("Disabled via boot-arg %s", IntelXe::kBootArgDisable);
+        XE_LOG("Disabled via boot-arg %s; aborting probe", IntelXe::kBootArgDisable);
         return nullptr;
     }
 
     auto *pci = OSDynamicCast(IOPCIDevice, provider);
     if (!pci) {
+        XE_LOG("probe() failed: provider is not IOPCIDevice");
         return nullptr;
     }
 
     const uint16_t vendor = pci->configRead16(kIOPCIConfigVendorID);
     const uint16_t device = pci->configRead16(kIOPCIConfigDeviceID);
     if (vendor != IntelXe::kIntelVendorId || device != IntelXe::kTglLpGt2DeviceId) {
-        XE_LOG("Skipping non-matching PCI device %04x:%04x", vendor, device);
+        XE_LOG("probe() skipping non-matching PCI device %04x:%04x", vendor, device);
         return nullptr;
     }
 
     if (score) {
         *score = 10000;
     }
+    XE_LOG("probe() matched PCI device %04x:%04x (score=10000)", vendor, device);
     return this;
 }
 
 bool IntelXePCI::start(IOService *provider) {
+    XE_LOG("start() enter");
+
     if (!IOService::start(provider)) {
+        XE_LOG("start() failed: IOService::start() returned false");
         return false;
     }
 
     fPciDevice = OSDynamicCast(IOPCIDevice, provider);
     if (!fPciDevice) {
-        XE_LOG("Provider is not an IOPCIDevice");
+        XE_LOG("start() failed: provider is not an IOPCIDevice");
+        IOService::stop(provider);
         return false;
     }
 
     if (!fPciDevice->open(this)) {
-        XE_LOG("Failed to open IOPCIDevice");
+        XE_LOG("start() failed: IOPCIDevice::open() failed");
+        fPciDevice = nullptr;
+        IOService::stop(provider);
         return false;
     }
+    fPciOpen = true;
 
     // Read-only identification & BAR inspection (no MMIO writes, no GPU reset)
-    if (!readGpuIdentity()) {
+    if (!readGpuIdentity() || !inspectPciBars()) {
+        XE_LOG("start() failed during PCI identity/BAR discovery; cleaning up");
         fPciDevice->close(this);
-        return false;
-    }
-
-    if (!inspectPciBars()) {
-        fPciDevice->close(this);
+        fPciOpen   = false;
+        fPciDevice = nullptr;
+        IOService::stop(provider);
         return false;
     }
 
     logStolenMemoryConfig();
 
-    // Ensure PCI memory decoding is enabled without altering bus-mastering or display state
-    fPciDevice->setMemoryEnable(true);
+    // Only enable PCI memory decoding if not already enabled by firmware
+    const uint16_t pciCmd = fPciDevice->configRead16(kIOPCIConfigCommand);
+    if ((pciCmd & kIOPCICommandMemorySpace) == 0) {
+        XE_LOG("PCI Memory Space disabled in CMD (0x%04x); enabling", pciCmd);
+        fPciDevice->setMemoryEnable(true);
+    } else {
+        XE_LOG("PCI Memory Space already enabled (CMD=0x%04x)", pciCmd);
+    }
 
     // Stage 2.3 / 2.4.1: Read-only BAR0 MMIO mapping and Display/Power Diagnostics
     IntelXe::DisplayEngineSnapshot snap {};
-    if (fMmio.mapBar0(fPciDevice) && fMmio.captureDisplaySnapshot(snap)) {
-        IntelXe::IntelXeMMIO::logDisplaySnapshot(snap);
-        const auto hwSnap = IntelXe::IntelXeDisplayDiagnostics::capture(fMmio);
-        IntelXe::IntelXeDisplayDiagnostics::logSnapshot(hwSnap);
+    if (fMmio.mapBar0(fPciDevice)) {
+        XE_LOG("MMIO mapping: ReadOnly (2 MB limit)");
+        if (fMmio.captureDisplaySnapshot(snap)) {
+            IntelXe::IntelXeMMIO::logDisplaySnapshot(snap);
+            const auto hwSnap = IntelXe::IntelXeDisplayDiagnostics::capture(fMmio);
+            IntelXe::IntelXeDisplayDiagnostics::logSnapshot(hwSnap);
 
-        setProperty("IntelXe-Stage", "2.4.1-Power-AUX-Diagnostics");
-        setProperty("IntelXe-SnapshotIntegrity", static_cast<uint32_t>(snap.integrity), 8);
-        setProperty("IntelXe-HwDiagIntegrity", static_cast<uint32_t>(hwSnap.snapshotIntegrity), 8);
-        setProperty("IntelXe-TRANS_CONF_A", snap.rawTransConfA, 32);
-        setProperty("IntelXe-TRANS_DDI_FUNC_CTL_A", snap.rawTransDdiFuncCtlA, 32);
-        setProperty("IntelXe-PLANE_CTL_A", snap.rawPlaneCtlA, 32);
-        setProperty("IntelXe-PLANE_STRIDE_A", snap.rawPlaneStrideA, 32);
-        setProperty("IntelXe-PLANE_SIZE_A", snap.rawPlaneSizeA, 32);
-        setProperty("IntelXe-PLANE_SURF_A", snap.rawPlaneSurfA, 32);
-        setProperty("IntelXe-DDI_BUF_CTL_A", snap.rawDdiBufCtlA, 32);
-        if (snap.bytesPerRow.status == IntelXe::ParamStatus::Ok) {
-            setProperty("IntelXe-BytesPerRow", snap.bytesPerRow.value, 32);
+            setProperty("IntelXe-Stage", "First-Native-Runtime-Diag");
+            setProperty("IntelXe-SnapshotIntegrity", static_cast<uint32_t>(snap.integrity), 8);
+            setProperty("IntelXe-HwDiagIntegrity", static_cast<uint32_t>(hwSnap.snapshotIntegrity), 8);
+            setProperty("IntelXe-TRANS_CONF_A", snap.rawTransConfA, 32);
+            setProperty("IntelXe-TRANS_DDI_FUNC_CTL_A", snap.rawTransDdiFuncCtlA, 32);
+            setProperty("IntelXe-PLANE_CTL_A", snap.rawPlaneCtlA, 32);
+            setProperty("IntelXe-PLANE_STRIDE_A", snap.rawPlaneStrideA, 32);
+            setProperty("IntelXe-PLANE_SIZE_A", snap.rawPlaneSizeA, 32);
+            setProperty("IntelXe-PLANE_SURF_A", snap.rawPlaneSurfA, 32);
+            setProperty("IntelXe-DDI_BUF_CTL_A", snap.rawDdiBufCtlA, 32);
+            if (snap.bytesPerRow.status == IntelXe::ParamStatus::Ok) {
+                setProperty("IntelXe-BytesPerRow", snap.bytesPerRow.value, 32);
+            }
+        } else {
+            XE_LOG("Display snapshot capture failed; unmapping BAR0 safely");
+            fMmio.unmap();
+            setProperty("IntelXe-Stage", "2.1-PCI-Discovery");
         }
     } else {
-        XE_LOG("Stage 2.3 MMIO snapshot failed; continuing safely without MMIO access.");
+        XE_LOG("MMIO mapping failed; continuing safely without MMIO access");
         setProperty("IntelXe-Stage", "2.1-PCI-Discovery");
     }
 
@@ -110,20 +134,25 @@ bool IntelXePCI::start(IOService *provider) {
 
     registerService();
     XE_LOG("AUX transport: Disabled");
-    XE_LOG("Diagnostics completed");
+    XE_LOG("start() completed successfully (diagnostics ready)");
     return true;
 }
 
 void IntelXePCI::stop(IOService *provider) {
+    XE_LOG("stop() enter; releasing MMIO and PCI resources");
     fMmio.unmap();
     if (fPciDevice) {
-        fPciDevice->close(this);
+        if (fPciOpen) {
+            fPciDevice->close(this);
+            fPciOpen = false;
+        }
         fPciDevice = nullptr;
     }
     IOService::stop(provider);
 }
 
 void IntelXePCI::free() {
+    XE_LOG("free() enter");
     IOService::free();
 }
 
@@ -135,7 +164,7 @@ bool IntelXePCI::readGpuIdentity() {
     fIdentity.subsystemDeviceId = fPciDevice->configRead16(kIOPCIConfigSubSystemID);
     fIdentity.classCode         = fPciDevice->configRead32(kIOPCIConfigRevisionID) >> 8;
 
-    XE_LOG("Detected GPU: %04x:%04x (rev %02x) Subsys %04x:%04x Class %06x",
+    XE_LOG("PCI device matched: %04x:%04x (rev %02x) Subsys %04x:%04x Class %06x",
            fIdentity.vendorId,
            fIdentity.deviceId,
            fIdentity.revisionId,

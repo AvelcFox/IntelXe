@@ -144,4 +144,9 @@ if nm -u "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer" | grep -E "__ZdlPv|__Z
 fi
 
 mv "${STAGE_DIR}" "${OUT_KEXT}"
+if command -v codesign >/dev/null 2>&1; then
+  echo "[IntelXe Build] Ad-hoc signing KEXT..."
+  codesign --force --sign - --timestamp=none "${OUT_KEXT}"
+  codesign -dvv "${OUT_KEXT}" 2>&1 || true
+fi
 echo "[IntelXe Build] Build completed: ${OUT_KEXT}"

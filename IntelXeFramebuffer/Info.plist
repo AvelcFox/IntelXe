@@ -40,8 +40,6 @@
         <string>24.0.0</string>
         <key>com.apple.kpi.libkern</key>
         <string>24.0.0</string>
-        <key>com.apple.kpi.mach</key>
-        <string>24.0.0</string>
         <key>com.apple.iokit.IOPCIFamily</key>
         <string>2.9</string>
     </dict>

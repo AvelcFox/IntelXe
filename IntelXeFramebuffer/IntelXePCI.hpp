@@ -17,6 +17,7 @@ public:
 
 private:
     IOPCIDevice *fPciDevice = nullptr;
+    bool         fPciOpen   = false;
     IntelXe::GpuIdentity fIdentity {};
     IntelXe::PciResourceInfo fBar0 {};
     IntelXe::PciResourceInfo fBar2 {};

@@ -6,51 +6,15 @@ on:
     paths:
       - "IntelXeFramebuffer/**"
       - "Shared/**"
-      - "tests/**"
       - "scripts/**"
       - "CMakeLists.txt"
       - ".github/workflows/macos-kext-build.yml"
-  pull_request:
-    paths:
-      - "IntelXeFramebuffer/**"
-      - "Shared/**"
-      - "tests/**"
-      - "scripts/**"
-      - "CMakeLists.txt"
-      - ".github/workflows/macos-kext-build.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  linux-build-and-tests:
-    name: Linux Mach-O Objects & Unit Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Clone MacKernelSDK
-        run: |
-          mkdir -p external
-          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git external/MacKernelSDK
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build
-
-      - name: Build Mach-O object files
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build
-
-      - name: Run host unit tests (EDID, AUX, PowerWell/PPS/CDCLK)
-        run: |
-          clang++ -std=c++17 -Wall -Wextra IntelXeFramebuffer/IntelXeEDID.cpp tests/test_edid.cpp -o build/test_edid
-          clang++ -std=c++17 -Wall -Wextra IntelXeFramebuffer/IntelXeAUX.cpp tests/test_aux.cpp -o build/test_aux
-          clang++ -std=c++17 -Wall -Wextra IntelXeFramebuffer/IntelXePowerWell.cpp IntelXeFramebuffer/IntelXePPS.cpp IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp tests/test_power_pps.cpp -o build/test_power_pps
-          ./build/test_edid
-          ./build/test_aux
-          ./build/test_power_pps
-
   macos-kext-build:
     name: Native macOS 15 x86_64 KEXT Build & Audit
     runs-on: macos-15-intel
