@@ -52,7 +52,7 @@ jobs:
           ./build/test_power_pps
 
   macos-kext-build:
-    name: Native macOS 15 x86_64 KEXT Build
+    name: Native macOS 15 x86_64 KEXT Build & Audit
     runs-on: macos-15-intel
     steps:
       - name: Checkout repository
@@ -63,7 +63,7 @@ jobs:
           mkdir -p external
           git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git external/MacKernelSDK
 
-      - name: Inspect macOS environment & SDK libraries
+      - name: 1. Environment & SDK inspection
         run: |
           mkdir -p build
           SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
@@ -74,35 +74,92 @@ jobs:
             echo "uname: $(uname -a)"
             echo "xcode-select: $(xcode-select -p)"
             echo "MacKernelSDK commit: $(git -C external/MacKernelSDK rev-parse --short HEAD)"
-          } | tee build/environment-report.txt
-
-          {
             echo "clang: $(clang --version | head -n 1)"
             echo "clang++: $(clang++ --version | head -n 1)"
             echo "ld: $(ld -v 2>&1 | head -n 1)"
             echo "SDK Path: ${SDK_PATH}"
             echo "SDK Version: ${SDK_VER}"
-            ls -la "${SDK_PATH}/usr/lib/libkmod"* "${SDK_PATH}/usr/lib/libcc_kext"* 2>&1 || true
-          } | tee build/toolchain-manifest.txt
+          } | tee build/environment-report.txt
 
-      - name: Build IntelXeFramebuffer.kext
+      - name: 2. Build IntelXeFramebuffer.kext
         run: |
           chmod +x scripts/build_macos_kext.sh
           ./scripts/build_macos_kext.sh
 
-      - name: Inspect Mach-O, symbols, Info.plist and kmutil
+      - name: 3. Mach-O header & load commands audit
         if: success()
         run: |
           BIN="build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer"
-          PLIST="build/IntelXeFramebuffer.kext/Contents/Info.plist"
-          file "${BIN}" | tee build/file.txt
-          otool -hv "${BIN}" | tee build/otool-hv.txt
-          otool -L "${BIN}" | tee build/otool-L.txt
-          nm -u "${BIN}" | tee build/nm-u.txt
-          plutil -lint "${PLIST}" | tee build/plutil-lint.txt
-          kmutil inspect --bundle-path build/IntelXeFramebuffer.kext 2>&1 | tee build/kmutil-inspect.txt || true
+          {
+            file "${BIN}"
+            otool -hv "${BIN}"
+          } | tee build/mach-o-header.txt
+          otool -l "${BIN}" > build/load-commands.txt
+          otool -L "${BIN}" > build/otool-L.txt
 
-      - name: Generate SHA-256 checksums
+      - name: 4. Symbol consistency audit
+        if: success()
+        run: |
+          BIN="build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer"
+          nm -u "${BIN}" | tee build/undefined-symbols.txt >/dev/null
+          {
+            echo "=== Undefined count ==="
+            wc -l < build/undefined-symbols.txt
+            echo "=== nm -m ==="
+            nm -m "${BIN}"
+            echo "=== nm -g ==="
+            nm -g "${BIN}"
+            echo "=== nm -a ==="
+            nm -a "${BIN}"
+          } > build/symbol-table.txt
+
+      - name: 5. KMOD metadata audit
+        if: success()
+        run: |
+          BIN="build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer"
+          {
+            echo "=== KMOD symbols ==="
+            nm -m "${BIN}" | grep -E "_kmod_info|__start|__stop|__realmain|__antimain|__cxa_atexit|__dso_handle" || true
+            echo "=== __mod_init_func / __mod_term_func ==="
+            otool -s __DATA __mod_init_func "${BIN}" || true
+            otool -s __DATA __mod_term_func "${BIN}" || true
+          } | tee build/kmod-audit.txt
+
+      - name: 6. Bundle validation (plutil, PlistBuddy, kextutil, codesign, kmutil)
+        if: success()
+        run: |
+          KEXT="build/IntelXeFramebuffer.kext"
+          PLIST="${KEXT}/Contents/Info.plist"
+          {
+            echo "=== plutil -lint ==="
+            plutil -lint "${PLIST}"
+            echo "=== PlistBuddy ==="
+            /usr/libexec/PlistBuddy -c Print "${PLIST}"
+            echo "=== kextutil -n -t (dry-run validation, no load) ==="
+            kextutil -n -t "${KEXT}" 2>&1 || true
+            echo "=== codesign -dvv ==="
+            codesign -dvv "${KEXT}" 2>&1 || true
+            echo "=== kmutil --help (check standalone bundle flags) ==="
+            kmutil --help 2>&1 | head -n 30 || true
+          } | tee build/bundle-validation.txt
+
+      - name: 7. KPI dependency audit
+        if: success()
+        run: |
+          {
+            echo "=== OSBundleLibraries ==="
+            /usr/libexec/PlistBuddy -c "Print :OSBundleLibraries" build/IntelXeFramebuffer.kext/Contents/Info.plist
+            echo "=== Imported KPI Symbol Categories ==="
+            echo "Total undefined KPI imports: $(wc -l < build/undefined-symbols.txt)"
+            echo "IOLog/PE_parse_boot_argn: $(grep -cE '^(_IOLog|_PE_parse_boot_argn)$' build/undefined-symbols.txt || true)"
+            echo "IOPCIDevice: $(grep -c 'IOPCIDevice' build/undefined-symbols.txt || true)"
+            echo "IOService: $(grep -c 'IOService' build/undefined-symbols.txt || true)"
+            echo "IORegistryEntry: $(grep -c 'IORegistryEntry' build/undefined-symbols.txt || true)"
+            echo "OSMetaClass/OSObject: $(grep -cE 'OSMetaClass|OSObject' build/undefined-symbols.txt || true)"
+            echo "IOMemoryDescriptor: $(grep -c 'IOMemoryDescriptor' build/undefined-symbols.txt || true)"
+          } | tee build/kpi-audit.txt
+
+      - name: 8. Generate SHA-256 manifest
         if: always()
         run: |
           shasum -a 256 \
@@ -117,21 +174,22 @@ jobs:
             build/IntelXeFramebuffer.kext/Contents/Info.plist \
             2>/dev/null > build/checksums.sha256 || true
 
-      - name: Upload KEXT & build diagnostics
+      - name: 9. Upload KEXT & audit artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: IntelXeFramebuffer-macos15-x86_64
+          name: IntelXeFramebuffer-audit-macos15
           retention-days: 14
           path: |
             build/IntelXeFramebuffer.kext/
             build/build.log
-            build/file.txt
-            build/otool-hv.txt
+            build/mach-o-header.txt
+            build/load-commands.txt
             build/otool-L.txt
-            build/nm-u.txt
-            build/plutil-lint.txt
-            build/kmutil-inspect.txt
+            build/undefined-symbols.txt
+            build/symbol-table.txt
+            build/kmod-audit.txt
+            build/bundle-validation.txt
+            build/kpi-audit.txt
             build/environment-report.txt
-            build/toolchain-manifest.txt
             build/checksums.sha256
