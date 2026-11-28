@@ -26,6 +26,10 @@ add_library(IntelXeFramebufferObj OBJECT
     IntelXeFramebuffer/IntelXeGGTT.cpp
     IntelXeFramebuffer/IntelXeMemoryManager.cpp
     IntelXeFramebuffer/IntelXeSurfaceManager.cpp
+    IntelXeFramebuffer/IntelXeDisplayTopology.cpp
+    IntelXeFramebuffer/IntelXeDPCD.cpp
+    IntelXeFramebuffer/IntelXePHY.cpp
+    IntelXeFramebuffer/IntelXeDisplayPipeline.cpp
     IntelXeFramebuffer/IntelXeDisplayEngine.cpp
     IntelXeFramebuffer/IntelXeDisplayBackend.cpp
     IntelXeFramebuffer/IntelXeFramebuffer.cpp
