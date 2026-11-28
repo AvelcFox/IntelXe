@@ -1,6 +1,9 @@
 #include "IntelXePCI.hpp"
+#ifndef INTELXE_DIAG_ONLY
 #include "IntelXeFramebuffer.hpp"
+#endif
 #include "IntelXeDisplayDiagnostics.hpp"
+#include "IntelXeRegisters.hpp"
 #include "../Shared/IntelXeConstants.hpp"
 
 #include <IOKit/IODeviceMemory.h>
@@ -113,6 +116,23 @@ bool IntelXePCI::start(IOService *provider) {
             if (fDeSnap.bytesPerRow.status == IntelXe::ParamStatus::Ok) {
                 setProperty("IntelXe-BytesPerRow", fDeSnap.bytesPerRow.value, 32);
             }
+
+            uint32_t dpllEn = 0, dpllCfg = 0;
+            if (fMmio.read32(IntelXe::Regs::kIclDpll0Enable, dpllEn)) {
+                setProperty("IntelXe-DPLL0_ENABLE", dpllEn, 32);
+                XE_LOG("DPLL0_ENABLE (0x46010)=0x%08x", dpllEn);
+            }
+            if (fMmio.read32(IntelXe::Regs::kTglDpll0Cfgcr0, dpllCfg)) {
+                setProperty("IntelXe-DPLL0_CFGCR0", dpllCfg, 32);
+                XE_LOG("DPLL0_CFGCR0 (0x164284)=0x%08x", dpllCfg);
+            }
+            uint64_t gopPte0 = 0;
+            const uint32_t gopEntry = fDeSnap.surfaceAddress.value >> 12U;
+            if (fMmio.readGgttPte64(gopEntry, gopPte0)) {
+                setProperty("IntelXe-GOP_PTE0", gopPte0, 64);
+                XE_LOG("GGTT[0x%x] (GOP PTE0)=0x%016llx", gopEntry,
+                       static_cast<unsigned long long>(gopPte0));
+            }
         } else {
             XE_LOG("Display snapshot capture failed; unmapping BAR0 safely");
             fMmio.unmap();
@@ -133,12 +153,15 @@ bool IntelXePCI::start(IOService *provider) {
     setProperty("IntelXe-BAR2-Size", fBar2.size, 64);
 
     registerService();
+#ifndef INTELXE_DIAG_ONLY
     publishFramebufferChild();
+#endif
     XE_LOG("AUX transport: Disabled");
     XE_LOG("start() completed successfully (diagnostics ready)");
     return true;
 }
 
+#ifndef INTELXE_DIAG_ONLY
 void IntelXePCI::publishFramebufferChild() {
     char noFbBuf[16] = {};
     if (PE_parse_boot_argn(IntelXe::kBootArgNoFb, noFbBuf, sizeof(noFbBuf))) {
@@ -171,15 +194,18 @@ void IntelXePCI::publishFramebufferChild() {
     fFramebuffer = fb;
     XE_LOG("IntelXeFramebuffer child service registered");
 }
+#endif
 
 void IntelXePCI::stop(IOService *provider) {
     XE_LOG("stop() enter; releasing MMIO and PCI resources");
+#ifndef INTELXE_DIAG_ONLY
     if (fFramebuffer) {
         fFramebuffer->stop(this);
         fFramebuffer->detach(this);
         fFramebuffer->release();
         fFramebuffer = nullptr;
     }
+#endif
     fMmio.unmap();
     if (fPciDevice) {
         if (fPciOpen) {

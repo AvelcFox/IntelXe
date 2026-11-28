@@ -180,6 +180,7 @@ jobs:
           retention-days: 14
           path: |
             build/IntelXeFramebuffer.kext/
+            build/IntelXeDiag.kext/
             build/build.log
             build/mach-o-header.txt
             build/load-commands.txt

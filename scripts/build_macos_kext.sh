@@ -162,3 +162,56 @@ if command -v codesign >/dev/null 2>&1; then
   codesign -dvv "${OUT_KEXT}" 2>&1 || true
 fi
 echo "[IntelXe Build] Build completed: ${OUT_KEXT}"
+
+# --- Build BootKC-compatible IntelXeDiag.kext (no IOGraphicsFamily dependency) ---
+DIAG_STAGE="${BUILD_DIR}/IntelXeDiag.kext.staging"
+DIAG_OUT="${BUILD_DIR}/IntelXeDiag.kext"
+DIAG_OBJ="${BUILD_DIR}/diag_obj"
+rm -rf "${DIAG_OBJ}" "${DIAG_STAGE}" "${DIAG_OUT}"
+mkdir -p "${DIAG_OBJ}" "${DIAG_STAGE}/Contents/MacOS"
+
+DIAG_OBJS=()
+clang -target x86_64-apple-macosx15.0 -std=c11 -mkernel \
+  -isysroot "${MACOS_SDK}" \
+  -DINTELXE_DIAG_ONLY -DKERNEL -DAPPLE -DNeXT \
+  -I"${ROOT_DIR}/external/MacKernelSDK/Headers" \
+  -fno-builtin -Wall -Wextra \
+  -c "${ROOT_DIR}/IntelXeFramebuffer/IntelXeKmodInfo.c" \
+  -o "${DIAG_OBJ}/IntelXeKmodInfo.o"
+DIAG_OBJS+=("${DIAG_OBJ}/IntelXeKmodInfo.o")
+
+DIAG_SOURCES=(
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXePCI.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeMMIO.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXePowerWell.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXePPS.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp"
+)
+
+for src in "${DIAG_SOURCES[@]}"; do
+  base="$(basename "${src}" .cpp)"
+  obj="${DIAG_OBJ}/${base}.o"
+  clang++ -target x86_64-apple-macosx15.0 -std=c++17 -mkernel -fapple-kext \
+    -isysroot "${MACOS_SDK}" \
+    -DINTELXE_DIAG_ONLY -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT \
+    -D__MAC_OS_X_VERSION_MIN_REQUIRED=150000 \
+    -I"${ROOT_DIR}" \
+    -I"${ROOT_DIR}/external/MacKernelSDK/Headers" \
+    -fno-builtin -fno-exceptions -fno-rtti \
+    -fno-use-cxa-atexit -fno-threadsafe-statics -fno-sized-deallocation \
+    -nostdinc++ -Wall -Wextra -c "${src}" -o "${obj}"
+  DIAG_OBJS+=("${obj}")
+done
+
+clang++ -target x86_64-apple-macosx15.0 -mkernel \
+  -isysroot "${MACOS_SDK}" \
+  -Xlinker -kext -nostdlib "${KEXT_LIBS[@]}" \
+  "${DIAG_OBJS[@]}" \
+  -o "${DIAG_STAGE}/Contents/MacOS/IntelXeDiag"
+cp "${ROOT_DIR}/IntelXeFramebuffer/Info-diag.plist" "${DIAG_STAGE}/Contents/Info.plist"
+plutil -lint "${DIAG_STAGE}/Contents/Info.plist"
+mv "${DIAG_STAGE}" "${DIAG_OUT}"
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --sign - --timestamp=none "${DIAG_OUT}"
+fi
+echo "[IntelXe Build] Build completed: ${DIAG_OUT}"

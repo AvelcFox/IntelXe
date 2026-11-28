@@ -6,7 +6,9 @@
 #include "IntelXeMMIO.hpp"
 #include "IntelXeDisplayDiagnostics.hpp"
 
+#ifndef INTELXE_DIAG_ONLY
 class IntelXeFramebuffer;
+#endif
 
 class IntelXePCI : public IOService {
     OSDeclareDefaultStructors(IntelXePCI)
@@ -30,10 +32,14 @@ private:
     IntelXe::IntelXeMMIO             fMmio {};
     IntelXe::DisplayEngineSnapshot   fDeSnap {};
     IntelXe::DisplayHardwareSnapshot fHwSnap {};
+#ifndef INTELXE_DIAG_ONLY
     IntelXeFramebuffer              *fFramebuffer = nullptr;
+#endif
 
     bool readGpuIdentity();
     bool inspectPciBars();
     void logStolenMemoryConfig();
+#ifndef INTELXE_DIAG_ONLY
     void publishFramebufferChild();
+#endif
 };
