@@ -149,15 +149,16 @@ jobs:
           {
             echo "=== OSBundleLibraries ==="
             /usr/libexec/PlistBuddy -c "Print :OSBundleLibraries" build/IntelXeFramebuffer.kext/Contents/Info.plist
-            echo "=== Imported KPI Symbol Categories ==="
-            echo "Total undefined KPI imports: $(wc -l < build/undefined-symbols.txt)"
-            echo "IOLog/PE_parse_boot_argn: $(grep -cE '^(_IOLog|_PE_parse_boot_argn)$' build/undefined-symbols.txt || true)"
-            echo "IOPCIDevice: $(grep -c 'IOPCIDevice' build/undefined-symbols.txt || true)"
-            echo "IOService: $(grep -c 'IOService' build/undefined-symbols.txt || true)"
-            echo "IORegistryEntry: $(grep -c 'IORegistryEntry' build/undefined-symbols.txt || true)"
-            echo "OSMetaClass/OSObject: $(grep -cE 'OSMetaClass|OSObject' build/undefined-symbols.txt || true)"
-            echo "IOMemoryDescriptor: $(grep -c 'IOMemoryDescriptor' build/undefined-symbols.txt || true)"
+            echo "=== Python Mach-O Import & Consistency Audit ==="
+            python3 scripts/audit_macho_imports.py build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer
           } | tee build/kpi-audit.txt
+
+      - name: 7b. Controlled MH_NOUNDEFS linker experiment
+        if: success()
+        run: |
+          chmod +x scripts/run_ld_kext_experiment.sh
+          ./scripts/run_ld_kext_experiment.sh build/ld-experiment.txt
+          cat build/ld-experiment.txt
 
       - name: 8. Generate SHA-256 manifest
         if: always()
@@ -191,5 +192,6 @@ jobs:
             build/kmod-audit.txt
             build/bundle-validation.txt
             build/kpi-audit.txt
+            build/ld-experiment.txt
             build/environment-report.txt
             build/checksums.sha256
