@@ -179,6 +179,10 @@ jobs:
             echo "Exit code: ${RC}" >> build/kpi-resolution.txt
             python3 scripts/parse_kmutil_libraries.py build/IntelXeFramebuffer.kext/Contents/Info.plist build/kpi-resolution.txt build
           fi
+          kmutil libraries -p build/IntelXeFramebuffer.kext --all-symbols > build/kmutil-all-symbols.txt 2>&1
+          echo "all-symbols exit code: $?" >> build/kpi-resolution.txt
+          kmutil libraries -p build/IntelXeFramebuffer.kext --undef-symbols > build/kmutil-undef-symbols.txt 2>&1
+          echo "undef-symbols exit code: $?" >> build/kpi-resolution.txt
           set -e
           cat build/kpi-resolution-summary.md
 
@@ -225,6 +229,8 @@ jobs:
             build/kmutil-libraries-help.txt
             build/kpi-resolution.txt
             build/kpi-resolution.xml
+            build/kmutil-all-symbols.txt
+            build/kmutil-undef-symbols.txt
             build/kpi-provider-map.json
             build/kpi-resolution-summary.md
             build/kpi-audit-environment.txt

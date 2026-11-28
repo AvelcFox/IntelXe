@@ -23,16 +23,17 @@ def parse_kmutil_output(txt_path: Path, xml_path: Path | None) -> dict:
     if xml_path and xml_path.exists() and xml_path.stat().st_size > 0:
         try:
             plist_data = plistlib.loads(xml_path.read_bytes())
-            # Handle dict or list structures emitted by kmutil libraries --xml
             if isinstance(plist_data, dict):
-                for key, val in plist_data.items():
-                    if isinstance(val, dict):
-                        providers[str(key)] = {
-                            "version": str(val.get("CFBundleVersion", val.get("version", "unknown"))),
-                            "symbols": list(val.get("symbols", [])) if isinstance(val.get("symbols"), list) else [],
-                        }
-                    elif isinstance(val, list):
-                        providers[str(key)] = {"version": "unknown", "symbols": [str(x) for x in val]}
+                libs_dict = plist_data.get("OSBundleLibraries", plist_data)
+                if isinstance(libs_dict, dict):
+                    for key, val in libs_dict.items():
+                        if isinstance(val, str):
+                            providers[str(key)] = {"version": val, "symbols": []}
+                        elif isinstance(val, dict):
+                            providers[str(key)] = {
+                                "version": str(val.get("CFBundleVersion", val.get("version", "unknown"))),
+                                "symbols": list(val.get("symbols", [])) if isinstance(val.get("symbols"), list) else [],
+                            }
         except Exception:
             pass
 
