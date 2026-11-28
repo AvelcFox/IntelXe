@@ -70,6 +70,8 @@ public:
     static bool bytesPerPixelForFormat(PixelFormatKind fmt, uint32_t &outBpp);
     static bool isFormatSupportedForScanout(PixelFormatKind fmt);
     static bool computeSurfaceLayout(const SurfaceCreateParams &params, SurfaceLayout &outLayout);
+    static bool fillDiagnosticBuffer(uint8_t *buffer, uint32_t width, uint32_t height,
+                                     uint32_t strideBytes, PixelFormatKind format);
 
     bool initialize(IntelXeMemoryManager *memMgr);
     void shutdown();
@@ -79,6 +81,7 @@ public:
 
     bool createSurface(const SurfaceCreateParams &params, uint32_t &outSurfaceId);
     bool destroySurface(uint32_t surfaceId);
+    bool fillDiagnosticPattern(uint32_t surfaceId);
 
     bool bindToGgtt(uint32_t surfaceId, GgttCachePolicy cache = GgttCachePolicy::Uncached);
     bool unbindFromGgtt(uint32_t surfaceId);

@@ -48,9 +48,10 @@ bool IntelXeMMIO::mapBar0(IOPCIDevice *pciDevice) {
         return true;
     }
 
-    // Map BAR0 uncached and read-only at MMU page level (kIOMapInhibitCache | kIOMapReadOnly).
+    // Map BAR0 uncached; read-only at MMU page level unless opt-in hardware writes are enabled.
+    const IOOptionBits mapOpts = kIOMapInhibitCache | (fWritesEnabled ? 0 : kIOMapReadOnly);
     IOMemoryMap *map = pciDevice->mapDeviceMemoryWithRegister(
-        IntelXe::kPciBar0Offset, kIOMapInhibitCache | kIOMapReadOnly);
+        IntelXe::kPciBar0Offset, mapOpts);
     if (!map) {
         XE_MMIO_LOG("Failed to map BAR0 (0x%02x)", IntelXe::kPciBar0Offset);
         return false;
@@ -113,6 +114,49 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kDcStateEn:
         case Regs::kEdpPsrCtlA:
         case Regs::kEdpPsr2CtlA:
+        case Regs::kDdiAuxCtlA:
+        case Regs::kDdiAuxDataA0:
+        case 0x64018U:
+        case 0x6401CU:
+        case 0x64020U:
+        case Regs::kDdiAuxDataA4:
+        case Regs::kTransHTotalA:
+        case Regs::kTransHBlankA:
+        case Regs::kTransHSyncA:
+        case Regs::kTransVTotalA:
+        case Regs::kTransVBlankA:
+        case Regs::kTransVSyncA:
+        case Regs::kPipeSrcSzA:
+        case Regs::kIclDpll0Enable:
+        case Regs::kTglDpll0Cfgcr0:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
+    switch (offset) {
+        case Regs::kDdiAuxCtlA:
+        case Regs::kDdiAuxDataA0:
+        case 0x64018U:
+        case 0x6401CU:
+        case 0x64020U:
+        case Regs::kDdiAuxDataA4:
+        case Regs::kTransHTotalA:
+        case Regs::kTransHBlankA:
+        case Regs::kTransHSyncA:
+        case Regs::kTransVTotalA:
+        case Regs::kTransVBlankA:
+        case Regs::kTransVSyncA:
+        case Regs::kPipeSrcSzA:
+        case Regs::kTransDdiFuncCtlA:
+        case Regs::kTransConfA:
+        case Regs::kPlaneStrideA:
+        case Regs::kPlaneSizeA:
+        case Regs::kPlaneCtlA:
+        case Regs::kPlaneSurfA:
+        case Regs::kDdiBufCtlA:
             return true;
         default:
             return false;
@@ -154,6 +198,66 @@ bool IntelXeMMIO::read32(uint32_t offset, uint32_t &outValue) const {
     }
 
     outValue = val;
+    return true;
+}
+
+bool IntelXeMMIO::write32(uint32_t offset, uint32_t value) {
+    if (!fWritesEnabled) {
+        XE_MMIO_LOG("write32(0x%06x) blocked: read-only policy", offset);
+        return false;
+    }
+    if (!isMapped()) {
+        XE_MMIO_LOG("write32(0x%06x) rejected: BAR0 not mapped", offset);
+        return false;
+    }
+    if ((offset & 0x3U) != 0) {
+        return false;
+    }
+    if (static_cast<uint64_t>(offset) + sizeof(uint32_t) > fMmioLimit) {
+        return false;
+    }
+    if (!isAllowedHardwareScanoutReg(offset)) {
+        XE_MMIO_LOG("write32(0x%06x) rejected: outside Stage E scanout allowlist", offset);
+        return false;
+    }
+
+    volatile uint32_t *reg =
+        reinterpret_cast<volatile uint32_t *>(fMmioBase + offset);
+    *reg = value;
+    __asm__ volatile("" ::: "memory");
+    return true;
+}
+
+bool IntelXeMMIO::writeGgttPte64(uint32_t entryIndex, uint64_t pteValue) {
+    if (!fWritesEnabled || !isMapped()) {
+        return false;
+    }
+    const uint64_t ggttByteOffset = IntelXe::kGgttOffset + static_cast<uint64_t>(entryIndex) * 8ULL;
+    if (ggttByteOffset + sizeof(uint64_t) > fMappedLength ||
+        ggttByteOffset + sizeof(uint64_t) > (IntelXe::kGgttOffset + IntelXe::kGgttSize)) {
+        return false;
+    }
+    volatile uint64_t *pte =
+        reinterpret_cast<volatile uint64_t *>(fMmioBase + ggttByteOffset);
+    *pte = pteValue;
+    __asm__ volatile("" ::: "memory");
+    return true;
+}
+
+bool IntelXeMMIO::readGgttPte64(uint32_t entryIndex, uint64_t &outPte) const {
+    outPte = 0;
+    if (!isMapped()) {
+        return false;
+    }
+    const uint64_t ggttByteOffset = IntelXe::kGgttOffset + static_cast<uint64_t>(entryIndex) * 8ULL;
+    if (ggttByteOffset + sizeof(uint64_t) > fMappedLength ||
+        ggttByteOffset + sizeof(uint64_t) > (IntelXe::kGgttOffset + IntelXe::kGgttSize)) {
+        return false;
+    }
+    const volatile uint64_t *pte =
+        reinterpret_cast<const volatile uint64_t *>(fMmioBase + ggttByteOffset);
+    outPte = *pte;
+    __asm__ volatile("" ::: "memory");
     return true;
 }
 

@@ -4,47 +4,97 @@
 #include "IntelXeDisplayTopology.hpp"
 #include "IntelXePHY.hpp"
 #include "IntelXeDPCD.hpp"
+#include "IntelXeEDID.hpp"
+#include "IntelXeDisplayMode.hpp"
 #include "IntelXeSurfaceManager.hpp"
+#include "IntelXeMMIO.hpp"
 
 namespace IntelXe {
 
 enum class DisplayPipelineStage : uint8_t {
     Uninitialized = 0,
+    HardwareDiscovered,
     PrerequisitesChecked,
-    TopologyBound,
-    SurfaceReady,
+    PanelDetected,
+    DisplayModeSelected,
+    MemoryPrepared,
+    GGTTPrepared,
     PhyPrepared,
     LinkTrained,
-    PipelineReady,
+    PipeConfigured,
+    PlaneConfigured,
+    TranscoderConfigured,
+    DisplayActive,
     Failed,
-    RolledBack
+    Recovering
 };
 
 struct DisplayPipelineConfig {
-    PipeId          pipe          = PipeId::PipeA;
-    TranscoderId    transcoder    = TranscoderId::TranscoderA;
-    DdiId           ddi           = DdiId::DdiA;
-    DpllId          dpll          = DpllId::Dpll0;
-    uint32_t        width         = 1920;
-    uint32_t        height        = 1080;
-    uint32_t        pixelClockKhz = 148500;
-    PixelFormatKind format        = PixelFormatKind::XRGB8888;
-    TilingMode      tiling        = TilingMode::Linear;
-    DpLinkRate      linkRate      = DpLinkRate::Hbr;
-    uint8_t         laneCount     = 2;
+    PipeId          pipe              = PipeId::PipeA;
+    TranscoderId    transcoder        = TranscoderId::TranscoderA;
+    DdiId           ddi               = DdiId::DdiA;
+    DpllId          dpll              = DpllId::Dpll0;
+    uint32_t        width             = 1920;
+    uint32_t        height            = 1080;
+    uint32_t        pixelClockKhz     = 148500;
+    PixelFormatKind format            = PixelFormatKind::XRGB8888;
+    TilingMode      tiling            = TilingMode::Linear;
+    bool            optInHwActivation = false; // Must be explicitly enabled; default false
 };
 
 struct DisplayPipelineStatus {
-    DisplayPipelineStage    stage         = DisplayPipelineStage::Uninitialized;
-    uint32_t                surfaceId     = 0;
+    DisplayPipelineStage    stage          = DisplayPipelineStage::Uninitialized;
+    uint32_t                surfaceId      = 0;
+    DpcdCapabilities        dpcd {};
+    DisplayModeDesc         selectedMode {};
     ScanoutValidationResult scanoutCheck {};
     LinkTrainingResult      linkResult {};
-    const char             *failureReason = nullptr;
-    bool                    rolledBack    = false;
+    const char             *failureReason  = nullptr;
+    bool                    edidRead       = false;
+    bool                    displayActive  = false;
+    bool                    rolledBack     = false;
 };
 
-// Centralized Display Pipeline state machine orchestrating Stages A-D.
-// Guarantees deterministic rollback/cleanup on failure at any stage.
+// Abstract hardware display register operations (protected non-virtual dtor avoids __ZdlPv).
+class IDisplayHardwareOps {
+public:
+    virtual bool isActivationEnabled() const = 0;
+    virtual bool configurePipe(PipeId pipe, uint32_t width, uint32_t height) = 0;
+    virtual bool configurePlane(PipeId pipe, const SurfaceDesc &surf,
+                                const ScanoutValidationResult &scanout) = 0;
+    virtual bool configureTranscoder(TranscoderId tc, const DisplayModeDesc &mode) = 0;
+    virtual bool configureDdi(DdiId ddi) = 0;
+    virtual bool verifyDisplayActive(PipeId pipe, TranscoderId tc, DdiId ddi) = 0;
+    virtual void rollbackHardware(PipeId pipe, TranscoderId tc, DdiId ddi) = 0;
+
+protected:
+    ~IDisplayHardwareOps() = default;
+};
+
+// Tiger Lake Gen12 hardware ops (strictly disabled by default; requires opt-in + writable MMIO).
+class IntelXeHardwareDisplayOps final : public IDisplayHardwareOps {
+public:
+    IntelXeHardwareDisplayOps() = default;
+    ~IntelXeHardwareDisplayOps() = default;
+
+    void attachMmio(IMmioAccessor *mmio) { fMmio = mmio; }
+    void setActivationEnabled(bool enabled) { fEnabled = enabled; }
+
+    bool isActivationEnabled() const override;
+    bool configurePipe(PipeId pipe, uint32_t width, uint32_t height) override;
+    bool configurePlane(PipeId pipe, const SurfaceDesc &surf,
+                        const ScanoutValidationResult &scanout) override;
+    bool configureTranscoder(TranscoderId tc, const DisplayModeDesc &mode) override;
+    bool configureDdi(DdiId ddi) override;
+    bool verifyDisplayActive(PipeId pipe, TranscoderId tc, DdiId ddi) override;
+    void rollbackHardware(PipeId pipe, TranscoderId tc, DdiId ddi) override;
+
+private:
+    IMmioAccessor *fMmio    = nullptr;
+    bool           fEnabled = false;
+};
+
+// Centralized Display Pipeline state machine orchestrating Stages A-E.
 class IntelXeDisplayPipeline {
 public:
     IntelXeDisplayPipeline() = default;
@@ -53,23 +103,32 @@ public:
     IntelXeDisplayPipeline(const IntelXeDisplayPipeline &) = delete;
     IntelXeDisplayPipeline &operator=(const IntelXeDisplayPipeline &) = delete;
 
-    bool attachSubsystems(IntelXeSurfaceManager *surfMgr, IAuxTransport *aux);
-    bool prepare(const DisplayEngineSnapshot &deSnap,
-                 const DisplayHardwareSnapshot &hwSnap,
-                 const DisplayPipelineConfig &cfg);
+    bool attachSubsystems(IntelXeSurfaceManager *surfMgr, IAuxTransport *aux,
+                          IDisplayHardwareOps *hwOps = nullptr);
+    bool executeScanoutPipeline(const DisplayEngineSnapshot &deSnap,
+                                const DisplayHardwareSnapshot &hwSnap,
+                                const DisplayPipelineConfig &cfg);
     void rollback();
+
+    static const char *stageName(DisplayPipelineStage stage);
+    void logDiagnostics(const DisplayEngineSnapshot &deSnap,
+                        const DisplayHardwareSnapshot &hwSnap) const;
 
     const DisplayPipelineStatus &status() const { return fStatus; }
     const IntelXeDisplayTopology &topology() const { return fTopology; }
     const IntelXePHY &phy() const { return fPhy; }
 
 private:
+    bool failAndRecover(const char *reason, const DisplayPipelineConfig &cfg);
+
     IntelXeDisplayTopology fTopology {};
     IntelXePHY             fPhy {};
     IntelXeSurfaceManager *fSurfMgr = nullptr;
     IAuxTransport         *fAux     = nullptr;
+    IDisplayHardwareOps   *fHwOps   = nullptr;
     DisplayPipelineStatus  fStatus {};
     bool                   fCreatedSurface = false;
+    bool                   fHwConfigured   = false;
 };
 
 } // namespace IntelXe

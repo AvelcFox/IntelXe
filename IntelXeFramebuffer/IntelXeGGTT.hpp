@@ -6,6 +6,8 @@
 
 namespace IntelXe {
 
+class IntelXeMMIO;
+
 // Tiger Lake Gen12 GGTT architectural constants (Intel PRM / Linux i915 intel_ggtt.c)
 constexpr uint64_t kGgttPageSize          = 4096ULL;
 constexpr uint32_t kGgttPageShift         = 12U;
@@ -69,16 +71,27 @@ protected:
     ~IGgttBackend() = default;
 };
 
-// Hardware GGTT backend stub: strictly read-only / disabled for mutations in this stage.
+// Hardware GGTT backend: strictly read-only by default; opt-in via attachMmio + setHardwareEnabled(true).
 class IntelXeHardwareGgttBackend final : public IGgttBackend {
 public:
     IntelXeHardwareGgttBackend() = default;
     ~IntelXeHardwareGgttBackend() = default;
 
-    bool isWritable() const override { return false; }
+    void setHardwareEnabled(bool enabled) { fHardwareEnabled = enabled; }
+#ifdef KERNEL
+    void attachMmio(IntelXeMMIO *mmio) { fMmio = mmio; }
+#endif
+
+    bool isWritable() const override;
     bool writePte(uint32_t entryIndex, uint64_t pteValue) override;
     bool readPte(uint32_t entryIndex, uint64_t &outPte) const override;
     bool flushTlb() override;
+
+private:
+#ifdef KERNEL
+    IntelXeMMIO *fMmio = nullptr;
+#endif
+    bool fHardwareEnabled = false;
 };
 
 // Mock GGTT backend for host unit tests (stores a bounded window of PTEs in RAM).

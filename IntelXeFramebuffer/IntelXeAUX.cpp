@@ -1,4 +1,5 @@
 #include "IntelXeAUX.hpp"
+#include "IntelXeMMIO.hpp"
 #include "IntelXeRegisters.hpp"
 
 #ifdef KERNEL
@@ -130,11 +131,111 @@ AuxStatus IntelXeAUX::performTransaction(const AuxRequest &req, AuxReply &outRep
         return AuxStatus::InvalidArg;
     }
 
-    // Stage 2.4.0.1 safety policy: hardware AUX transactions are NOT enabled yet.
-    XE_AUX_LOG("performTransaction(cmd=0x%02x, addr=0x%05x, tx=%zu, rx=%zu) blocked: read-only policy",
-               req.cmd, req.address, req.txSize, req.rxSize);
-    outReply.status = AuxStatus::Disabled;
-    return AuxStatus::Disabled;
+    if (!fHardwareEnabled || !fPrereqsVerified || !fMmio || !fMmio->isWritable()) {
+        XE_AUX_LOG("performTransaction(cmd=0x%02x, addr=0x%05x, tx=%zu, rx=%zu) blocked: read-only policy",
+                   req.cmd, req.address, req.txSize, req.rxSize);
+        outReply.status = AuxStatus::Disabled;
+        return AuxStatus::Disabled;
+    }
+
+    // 1. Ensure channel is not busy before writing payload
+    uint32_t ctl = 0;
+    if (!fMmio->read32(Regs::kDdiAuxCtlA, ctl)) {
+        outReply.status = AuxStatus::ReceiveError;
+        return AuxStatus::ReceiveError;
+    }
+    if ((ctl & Regs::kDpAuxCtlSendBusy) != 0U) {
+        outReply.status = AuxStatus::Busy;
+        return AuxStatus::Busy;
+    }
+
+    // 2. Pack header + payload into DDI_AUX_DATA_A[0..4]
+    uint32_t words[5] {};
+    const size_t txBytes = AuxPacketCodec::pack(req, words);
+    if (txBytes == 0 || txBytes > kDpAuxMaxPacketBytes) {
+        outReply.status = AuxStatus::InvalidArg;
+        return AuxStatus::InvalidArg;
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        if (!fMmio->write32(Regs::kDdiAuxDataA0 + static_cast<uint32_t>(i * 4U), words[i])) {
+            outReply.status = AuxStatus::ReceiveError;
+            return AuxStatus::ReceiveError;
+        }
+    }
+
+    // 3. Trigger transaction via DDI_AUX_CTL_A (clear sticky status bits, set msg size & 4ms timeout)
+    const uint32_t sendCtl =
+        Regs::kDpAuxCtlSendBusy |
+        Regs::kDpAuxCtlDone |
+        Regs::kDpAuxCtlTimeoutError |
+        Regs::kDpAuxCtlReceiveError |
+        Regs::kDpAuxCtlTimeoutMax |
+        ((static_cast<uint32_t>(txBytes) << Regs::kDpAuxCtlMsgSizeShift) & Regs::kDpAuxCtlMsgSizeMask) |
+        ((23U << 5) & Regs::kDpAuxCtlFwSyncPulseMask) |
+        (31U & Regs::kDpAuxCtlSyncPulseMask);
+
+    if (!fMmio->write32(Regs::kDdiAuxCtlA, sendCtl)) {
+        outReply.status = AuxStatus::ReceiveError;
+        return AuxStatus::ReceiveError;
+    }
+
+    // 4. Poll for completion (bounded iterations)
+    AuxStatus ctlSt = AuxStatus::Busy;
+    size_t rxBytes  = 0;
+    for (uint32_t iter = 0; iter < kMaxPollIterations; ++iter) {
+        if (!fMmio->read32(Regs::kDdiAuxCtlA, ctl)) {
+            outReply.status = AuxStatus::ReceiveError;
+            return AuxStatus::ReceiveError;
+        }
+        if ((ctl & Regs::kDpAuxCtlSendBusy) == 0U) {
+            ctlSt = AuxPacketCodec::decodeCtlStatus(ctl, rxBytes);
+            break;
+        }
+    }
+
+    if (ctlSt == AuxStatus::Busy) {
+        outReply.status = AuxStatus::Timeout;
+        return AuxStatus::Timeout;
+    }
+    if (ctlSt != AuxStatus::Ok) {
+        // Clear error bits cleanly
+        fMmio->write32(Regs::kDdiAuxCtlA, ctl | Regs::kDpAuxCtlDone |
+                                              Regs::kDpAuxCtlTimeoutError |
+                                              Regs::kDpAuxCtlReceiveError);
+        outReply.status = ctlSt;
+        return ctlSt;
+    }
+
+    if (rxBytes == 0 || rxBytes > kDpAuxMaxPacketBytes) {
+        outReply.status = AuxStatus::MalformedReply;
+        return AuxStatus::MalformedReply;
+    }
+
+    uint32_t rxWords[5] {};
+    for (size_t i = 0; i < 5; ++i) {
+        if (!fMmio->read32(Regs::kDdiAuxDataA0 + static_cast<uint32_t>(i * 4U), rxWords[i])) {
+            outReply.status = AuxStatus::ReceiveError;
+            return AuxStatus::ReceiveError;
+        }
+    }
+
+    // Clear DONE status bit
+    fMmio->write32(Regs::kDdiAuxCtlA, ctl | Regs::kDpAuxCtlDone);
+
+    uint8_t rawBuf[kDpAuxMaxPacketBytes] {};
+    AuxPacketCodec::unpack(rxWords, rxBytes, rawBuf);
+    outReply.rawReply = rawBuf[0];
+
+    const bool isI2c = ((req.cmd & 0x08U) == 0U);
+    outReply.status  = AuxPacketCodec::decodeReply(rawBuf[0], isI2c);
+    if (outReply.status == AuxStatus::Ok && rxBytes > 1U) {
+        const size_t payloadLen = rxBytes - 1U;
+        outReply.rxSize = (payloadLen > kDpAuxMaxPayloadBytes) ? kDpAuxMaxPayloadBytes : payloadLen;
+        for (size_t i = 0; i < outReply.rxSize; ++i) {
+            outReply.rxData[i] = rawBuf[1U + i];
+        }
+    }
+    return outReply.status;
 }
 
 AuxRequest I2cOverAux::buildEdidOffsetWrite(uint8_t offset, uint8_t *offsetStorage) {

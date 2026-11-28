@@ -9,6 +9,17 @@
 
 namespace IntelXe {
 
+// Abstract MMIO register accessor (protected non-virtual dtor avoids __ZdlPv).
+class IMmioAccessor {
+public:
+    virtual bool read32(uint32_t offset, uint32_t &outValue) const = 0;
+    virtual bool write32(uint32_t offset, uint32_t value) = 0;
+    virtual bool isWritable() const = 0;
+
+protected:
+    ~IMmioAccessor() = default;
+};
+
 struct DisplayEngineSnapshot {
     // Raw register values
     uint32_t rawTransConfA       = 0;
@@ -37,9 +48,9 @@ struct DisplayEngineSnapshot {
 };
 
 #ifdef KERNEL
-// Read-only MMIO diagnostic accessor for BAR0 (GTTMMADR: 0..2 MB MMIO region).
-// No write methods exist by design.
-class IntelXeMMIO {
+// MMIO accessor for BAR0 (GTTMMADR: 0..2 MB MMIO, 8..16 MB GGTT).
+// Strictly read-only by default; opt-in writes require explicit activation and allowlist check.
+class IntelXeMMIO final : public IMmioAccessor {
 public:
     IntelXeMMIO() = default;
     ~IntelXeMMIO();
@@ -53,7 +64,14 @@ public:
     bool isMapped() const { return fBar0Map != nullptr && fMmioBase != 0; }
     uint64_t mappedLength() const { return fMappedLength; }
 
-    bool read32(uint32_t offset, uint32_t &outValue) const;
+    void setHardwareWritesEnabled(bool enabled) { fWritesEnabled = enabled; }
+    bool isWritable() const override { return fWritesEnabled && isMapped(); }
+
+    bool read32(uint32_t offset, uint32_t &outValue) const override;
+    bool write32(uint32_t offset, uint32_t value) override;
+    bool writeGgttPte64(uint32_t entryIndex, uint64_t pteValue);
+    bool readGgttPte64(uint32_t entryIndex, uint64_t &outPte) const;
+
     bool captureDisplaySnapshot(DisplayEngineSnapshot &outSnapshot) const;
     static void logDisplaySnapshot(const DisplayEngineSnapshot &snap);
 
@@ -62,8 +80,10 @@ private:
     uintptr_t    fMmioBase     = 0;
     uint64_t     fMappedLength = 0;
     uint64_t     fMmioLimit    = 0;
+    bool         fWritesEnabled = false;
 
     static bool isAllowedReadOnlyDisplayReg(uint32_t offset);
+    static bool isAllowedHardwareScanoutReg(uint32_t offset);
     static void decodeAndValidate(DisplayEngineSnapshot &snap);
 };
 #endif

@@ -139,6 +139,9 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         }
     }
 
+    int hwScanoutOptIn = 0;
+    PE_parse_boot_argn(IntelXe::kBootArgHwScanout, &hwScanoutOptIn, sizeof(hwScanoutOptIn));
+    setProperty("IntelXeFB-HwScanoutOptIn", hwScanoutOptIn != 0);
     setProperty("IntelXeFB-Backend", "SoftwareBuffer");
     setProperty("IntelXeFB-Width", active->width, 32);
     setProperty("IntelXeFB-Height", active->height, 32);

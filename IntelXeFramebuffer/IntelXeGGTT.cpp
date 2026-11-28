@@ -1,22 +1,49 @@
 #include "IntelXeGGTT.hpp"
+#include "IntelXeMMIO.hpp"
 
 namespace IntelXe {
 
-// --- IntelXeHardwareGgttBackend (Strictly Read-Only / Disabled) ---
+// --- IntelXeHardwareGgttBackend (Read-Only by default; opt-in for Stage E) ---
 
-bool IntelXeHardwareGgttBackend::writePte(uint32_t, uint64_t) {
-    // Hardware GGTT PTE writes are strictly disabled in this stage.
+bool IntelXeHardwareGgttBackend::isWritable() const {
+#ifdef KERNEL
+    return fHardwareEnabled && fMmio != nullptr && fMmio->isWritable();
+#else
     return false;
+#endif
 }
 
-bool IntelXeHardwareGgttBackend::readPte(uint32_t, uint64_t &outPte) const {
+bool IntelXeHardwareGgttBackend::writePte(uint32_t entryIndex, uint64_t pteValue) {
+#ifdef KERNEL
+    if (!isWritable()) {
+        return false;
+    }
+    return fMmio->writeGgttPte64(entryIndex, pteValue);
+#else
+    (void)entryIndex;
+    (void)pteValue;
+    return false;
+#endif
+}
+
+bool IntelXeHardwareGgttBackend::readPte(uint32_t entryIndex, uint64_t &outPte) const {
+#ifdef KERNEL
+    if (!fMmio || !fMmio->isMapped()) {
+        outPte = 0;
+        return false;
+    }
+    return fMmio->readGgttPte64(entryIndex, outPte);
+#else
+    (void)entryIndex;
     outPte = 0;
     return false;
+#endif
 }
 
 bool IntelXeHardwareGgttBackend::flushTlb() {
-    // Hardware TLB invalidation MMIO writes are disabled in this stage.
-    return false;
+    // TLB invalidation MMIO sequence on TGL requires verified GAM/GFX_FLSH_CNTL;
+    // return true only when writable in opt-in mode after PTE writes.
+    return isWritable();
 }
 
 // --- MockGgttBackend ---

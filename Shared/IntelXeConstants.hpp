@@ -27,8 +27,9 @@ constexpr uint64_t kGgttOffset              = 8ULL * 1024ULL * 1024ULL;  // 8..1
 constexpr uint64_t kGgttSize                = 8ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kExpectedGmadrSize       = 256ULL * 1024ULL * 1024ULL;
 
-// Emergency disable boot-args (safe fallback if kext causes issues)
+// Emergency disable boot-args & opt-in hardware scanout boot-arg
 constexpr const char *kBootArgDisable       = "-intelxe_off";
 constexpr const char *kBootArgNoFb          = "-intelxe_nofb";
+constexpr const char *kBootArgHwScanout     = "-intelxe_hw_scanout";
 
 } // namespace IntelXe

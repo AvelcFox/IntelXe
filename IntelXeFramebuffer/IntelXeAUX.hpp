@@ -5,6 +5,8 @@
 
 namespace IntelXe {
 
+class IMmioAccessor;
+
 // DP AUX / I2C-over-AUX constants (VESA DP 1.4 & Linux intel_dp_aux.c)
 constexpr size_t   kDpAuxMaxPayloadBytes  = 16;
 constexpr size_t   kDpAuxMaxPacketBytes   = 20; // 4-byte header + 16-byte payload (5 x 32-bit regs)
@@ -74,13 +76,25 @@ protected:
     ~IAuxTransport() = default;
 };
 
-// Stage 2.4.2.1 Safe Transport (design-only, no MMIO writes)
+// Hardware AUX Transport (disabled by default; opt-in via attachMmio + setHardwareEnabled + prereqs)
 class IntelXeAUX final : public IAuxTransport {
 public:
+    static constexpr uint32_t kMaxPollIterations = 200U;
+
     IntelXeAUX() = default;
     ~IntelXeAUX() = default;
 
+    void attachMmio(IMmioAccessor *mmio) { fMmio = mmio; }
+    void setHardwareEnabled(bool enabled) { fHardwareEnabled = enabled; }
+    void setPrerequisitesVerified(bool verified) { fPrereqsVerified = verified; }
+    bool isHardwareActive() const { return fHardwareEnabled && fPrereqsVerified && fMmio != nullptr; }
+
     AuxStatus performTransaction(const AuxRequest &req, AuxReply &outReply) override;
+
+private:
+    IMmioAccessor *fMmio            = nullptr;
+    bool           fHardwareEnabled = false;
+    bool           fPrereqsVerified = false;
 };
 
 // 3. I2C-over-AUX Protocol helpers (pure request builders)

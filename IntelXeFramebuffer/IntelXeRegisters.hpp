@@ -8,7 +8,15 @@
 
 namespace IntelXe::Regs {
 
-// --- Pipe / Transcoder A (eDP on laptop) ---
+// --- Pipe / Transcoder A (eDP on laptop, Gen12 Tiger Lake) ---
+constexpr uint32_t kTransHTotalA            = 0x60000; // TRANS_HTOTAL_A
+constexpr uint32_t kTransHBlankA            = 0x60004; // TRANS_HBLANK_A
+constexpr uint32_t kTransHSyncA             = 0x60008; // TRANS_HSYNC_A
+constexpr uint32_t kTransVTotalA            = 0x6000C; // TRANS_VTOTAL_A
+constexpr uint32_t kTransVBlankA            = 0x60010; // TRANS_VBLANK_A
+constexpr uint32_t kTransVSyncA             = 0x60014; // TRANS_VSYNC_A
+constexpr uint32_t kPipeSrcSzA              = 0x6001C; // PIPE_SRCSZ_A: ((w-1)<<16)|(h-1)
+
 constexpr uint32_t kTransConfA              = 0x70008; // TRANS_CONF_A: bit 31 Enable, bit 30 State
 constexpr uint32_t kTransConfEnable         = (1U << 31);
 constexpr uint32_t kTransConfState          = (1U << 30);
@@ -17,6 +25,7 @@ constexpr uint32_t kTransDdiFuncCtlA        = 0x60400; // TRANS_DDI_FUNC_CTL_A
 constexpr uint32_t kTransDdiFuncEnable      = (1U << 31);
 constexpr uint32_t kTransDdiModeMask        = (0x7U << 24);
 constexpr uint32_t kTransDdiModeShift       = 24U;
+constexpr uint32_t kTransDdiModeDpSst       = (0x2U << 24);
 constexpr uint32_t kTransDdiBpcMask         = (0x7U << 20);
 constexpr uint32_t kTransDdiBpcShift        = 20U;
 
@@ -25,9 +34,17 @@ constexpr uint32_t kPlaneCtlA               = 0x70180; // PLANE_CTL_A
 constexpr uint32_t kPlaneCtlEnable          = (1U << 31);
 constexpr uint32_t kPlaneCtlFormatMask      = (0xFU << 24); // Bits [27:24] per i915_reg.h
 constexpr uint32_t kPlaneCtlFormatShift     = 24U;
+constexpr uint32_t kPlaneCtlFormatXrgb8888  = (0x4U << 24); // SKL/ICL/TGL XRGB_8888
 constexpr uint32_t kPlaneCtlOrderRgbx       = (1U << 20);
-constexpr uint32_t kPlaneCtlTiledMask       = (0x7U << 10); // Bits [12:10]
+constexpr uint32_t kPlaneCtlGammaDisable    = (1U << 13);
+constexpr uint32_t kPlaneCtlTiledMask       = (0x7U << 10); // Bits [12:10] (0 = Linear)
 constexpr uint32_t kPlaneCtlTiledShift      = 10U;
+
+// --- Display PLL (Tiger Lake Combo PHY DPLL0) ---
+constexpr uint32_t kIclDpll0Enable          = 0x46010; // ICL_DPLL_ENABLE(0)
+constexpr uint32_t kDpllEnableBit           = (1U << 31);
+constexpr uint32_t kDpllLockBit             = (1U << 30);
+constexpr uint32_t kTglDpll0Cfgcr0          = 0x164284; // TGL_DPLL0_CFGCR0
 
 constexpr uint32_t kPlaneStrideA            = 0x70188; // PLANE_STRIDE_A: bits [10:0] (chunks)
 constexpr uint32_t kPlaneStrideMask         = 0x7FFU;

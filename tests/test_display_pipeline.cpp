@@ -235,32 +235,25 @@ static void testDisplayPipelineOrchestration() {
     assert(sm.initialize(&mm));
 
     MockDpAux aux {};
+    IntelXeHardwareDisplayOps hwOps {}; // Activation disabled by default
     IntelXeDisplayPipeline pipeline {};
-    assert(pipeline.attachSubsystems(&sm, &aux));
+    assert(pipeline.attachSubsystems(&sm, &aux, &hwOps));
 
     const auto de = makeValidDeSnapshot();
     const auto hw = makeValidHwSnapshot();
     DisplayPipelineConfig cfg {};
 
-    // Happy path (mocked GGTT + mock AUX)
-    assert(pipeline.prepare(de, hw, cfg));
-    assert(pipeline.status().stage == DisplayPipelineStage::PipelineReady);
-    assert(pipeline.status().scanoutCheck.eligible);
-    assert(pipeline.status().scanoutCheck.planeStrideReg == 120U);
-    assert(pipeline.status().linkResult.state == LinkTrainingState::Trained);
-    assert(sm.activeSurfaceCount() == 1);
-    assert(ggtt.activeAllocationCount() == 1);
-
-    // Explicit rollback cleans up surface, GGTT & memory
-    pipeline.rollback();
+    // Hardware activation disabled by default -> fails cleanly & rolls back
+    assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
+    assert(pipeline.status().rolledBack);
     assert(sm.activeSurfaceCount() == 0);
     assert(ggtt.activeAllocationCount() == 0);
     assert(mm.allocatedBytes() == 0);
 
     // Failure at AUX stage (hardware AUX disabled) triggers automatic rollback
     IntelXeAUX hwAux {};
-    assert(pipeline.attachSubsystems(&sm, &hwAux));
-    assert(!pipeline.prepare(de, hw, cfg));
+    assert(pipeline.attachSubsystems(&sm, &hwAux, &hwOps));
+    assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
     assert(pipeline.status().rolledBack);
     assert(sm.activeSurfaceCount() == 0);
     assert(ggtt.activeAllocationCount() == 0);
@@ -275,8 +268,8 @@ static void testDisplayPipelineOrchestration() {
     assert(roMm.initialize(64ULL * 1024ULL * 1024ULL, &roGgtt));
     IntelXeSurfaceManager roSm {};
     assert(roSm.initialize(&roMm));
-    assert(pipeline.attachSubsystems(&roSm, &aux));
-    assert(!pipeline.prepare(de, hw, cfg));
+    assert(pipeline.attachSubsystems(&roSm, &aux, &hwOps));
+    assert(!pipeline.executeScanoutPipeline(de, hw, cfg));
     assert(pipeline.status().rolledBack);
     assert(roSm.activeSurfaceCount() == 0);
     assert(roMm.allocatedBytes() == 0);

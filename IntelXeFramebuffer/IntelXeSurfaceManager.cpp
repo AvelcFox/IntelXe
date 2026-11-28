@@ -43,6 +43,77 @@ bool IntelXeSurfaceManager::isFormatSupportedForScanout(PixelFormatKind fmt) {
     return (fmt == PixelFormatKind::XRGB8888 || fmt == PixelFormatKind::XRGB2101010);
 }
 
+bool IntelXeSurfaceManager::fillDiagnosticBuffer(uint8_t *buffer, uint32_t width, uint32_t height,
+                                                 uint32_t strideBytes, PixelFormatKind format) {
+    if (!buffer || width == 0 || height == 0 || !isFormatSupportedForScanout(format)) {
+        return false;
+    }
+    const uint64_t minRowBytes = static_cast<uint64_t>(width) * 4ULL;
+    if (strideBytes < minRowBytes || (strideBytes & 0x3U) != 0) {
+        return false;
+    }
+
+    // 8 diagnostic RGB color bars in XRGB8888 (0x00RRGGBB)
+    static constexpr uint32_t kBars[8] = {
+        0x00FFFFFFU, // White
+        0x00FFFF00U, // Yellow
+        0x0000FFFFU, // Cyan
+        0x0000FF00U, // Green
+        0x00FF00FFU, // Magenta
+        0x00FF0000U, // Red
+        0x000000FFU, // Blue
+        0x00181820U  // Dark Slate
+    };
+
+    for (uint32_t y = 0; y < height; ++y) {
+        uint32_t *row = reinterpret_cast<uint32_t *>(
+            buffer + static_cast<uint64_t>(y) * static_cast<uint64_t>(strideBytes));
+
+        const bool isBorderY = (y < 4U) || (y >= height - 4U);
+        const bool isCenterY = (y >= (height / 2U - 1U)) && (y <= (height / 2U + 1U));
+
+        for (uint32_t x = 0; x < width; ++x) {
+            const bool isBorderX = (x < 4U) || (x >= width - 4U);
+            const bool isCenterX = (x >= (width / 2U - 1U)) && (x <= (width / 2U + 1U));
+
+            uint32_t pixel = 0x00101824U; // Deep background
+            if (isBorderY || isBorderX) {
+                pixel = 0x00FFFFFFU; // High-contrast 4px frame border
+            } else if ((x < 64U && y < 64U) || (x >= width - 64U && y >= height - 64U)) {
+                pixel = 0x0000FF00U; // Top-left & bottom-right 64x64 alignment squares
+            } else if ((x >= width - 64U && y < 64U) || (x < 64U && y >= height - 64U)) {
+                pixel = 0x00FF0000U; // Opposite corner 64x64 calibration squares
+            } else if (isCenterY || isCenterX) {
+                pixel = 0x00FFFF00U; // Center crosshair
+            } else if (y < height / 3U) {
+                const uint32_t barIdx = (x * 8U) / width;
+                pixel = kBars[barIdx & 7U];
+            } else if (y >= (height * 2U) / 3U) {
+                // Stride & addressing checkerboard (32x32 tiles)
+                const bool chk = (((x >> 5) ^ (y >> 5)) & 1U) != 0;
+                pixel = chk ? 0x003060C0U : 0x00142030U;
+            }
+            row[x] = pixel;
+        }
+    }
+    return true;
+}
+
+bool IntelXeSurfaceManager::fillDiagnosticPattern(uint32_t surfaceId) {
+    if (!fInitialized) {
+        return false;
+    }
+    SurfaceDesc *surf = findSurface(surfaceId);
+    if (!surf || !surf->cpuVirtAddr || !surf->layout.valid) {
+        return false;
+    }
+    return fillDiagnosticBuffer(static_cast<uint8_t *>(surf->cpuVirtAddr),
+                                surf->layout.width,
+                                surf->layout.height,
+                                surf->layout.strideBytes,
+                                surf->layout.format);
+}
+
 bool IntelXeSurfaceManager::computeSurfaceLayout(const SurfaceCreateParams &params,
                                                  SurfaceLayout &outLayout) {
     outLayout = {};

@@ -23,6 +23,7 @@ Target platform:
 | Stage B: DPCD & Link Training | `IntelXeDPCD.*` | Done (HW AUX disabled) | `test_display_pipeline` | Not tested on physical macOS |
 | Stage C: Combo PHY & DDI Model | `IntelXePHY.*` | Done (HW MMIO disabled) | `test_display_pipeline` | Not tested on physical macOS |
 | Stage D: Display Pipeline State Machine | `IntelXeDisplayPipeline.*` | Done (rollback verified) | `test_display_pipeline` | Not tested on physical macOS |
+| Stage E: First Hardware Scanout (SW/Opt-In) | `IntelXeAUX.*`, `IntelXeGGTT.*`, `IntelXeSurfaceManager.*`, `IntelXeDisplayPipeline.*` | Done (opt-in gated) | `test_hardware_scanout` (3/3) | Not tested on physical macOS |
 | IOFramebuffer & Software Backend | `IntelXeFramebuffer.*`, `IntelXeDisplayBackend.*`, `IntelXeFramebufferMemory.*` | Done | `test_framebuffer` (6/6), 387/387 KPI resolved | Not tested on physical macOS |
 
 ---
