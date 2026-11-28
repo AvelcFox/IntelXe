@@ -7,6 +7,9 @@
 #include "IntelXeFramebufferMemory.hpp"
 #include "IntelXeMMIO.hpp"
 #include "IntelXeDisplayDiagnostics.hpp"
+#include "IntelXeGGTT.hpp"
+#include "IntelXeMemoryManager.hpp"
+#include "IntelXeSurfaceManager.hpp"
 
 namespace IntelXe {
 
@@ -74,10 +77,19 @@ public:
 
     bool hasValidPrerequisites() const { return fPrereqsValid; }
 
+    // Prepare memory/GGTT/surface interfaces for future hardware scanout (no MMIO writes).
+    void attachMemorySubsystems(IntelXeGGTT *ggtt, IntelXeMemoryManager *memMgr,
+                                IntelXeSurfaceManager *surfMgr);
+    bool hasMemorySubsystems() const { return fGgtt != nullptr && fMemMgr != nullptr && fSurfMgr != nullptr; }
+    bool prepareScanoutSurface(uint32_t surfaceId, ScanoutValidationResult &outResult) const;
+
 private:
     IntelXeAUX              fAux {};
     DisplayEngineSnapshot   fDeSnap {};
     DisplayHardwareSnapshot fHwSnap {};
+    IntelXeGGTT            *fGgtt         = nullptr;
+    IntelXeMemoryManager   *fMemMgr       = nullptr;
+    IntelXeSurfaceManager  *fSurfMgr      = nullptr;
     bool                    fPrereqsValid = false;
 };
 

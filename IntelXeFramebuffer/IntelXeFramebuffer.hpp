@@ -3,6 +3,9 @@
 #include <IOKit/graphics/IOFramebuffer.h>
 #include "IntelXeDisplayEngine.hpp"
 #include "IntelXeDisplayBackend.hpp"
+#include "IntelXeGGTT.hpp"
+#include "IntelXeMemoryManager.hpp"
+#include "IntelXeSurfaceManager.hpp"
 
 class IntelXePCI;
 
@@ -62,6 +65,11 @@ private:
     IntelXePCI                       *fProvider = nullptr;
     IntelXe::IntelXeDisplayEngine     fEngine {};
     IntelXe::SoftwareDisplayBackend   fSoftBackend {};
+    IntelXe::IntelXeHardwareGgttBackend fHwGgttBackend {};
+    IntelXe::IntelXeGGTT              fGgtt {};
+    IntelXe::IntelXeMemoryManager     fMemMgr {};
+    IntelXe::IntelXeSurfaceManager    fSurfMgr {};
+    uint32_t                          fActiveSurfaceId   = 0;
     bool                              fControllerEnabled = false;
     bool                              fStopped           = false;
     uint8_t                           fEdidBlock0[IntelXe::kEdidBlockSize] {};

@@ -41,6 +41,13 @@ void IntelXeFramebuffer::stop(IOService *provider) {
     fStopped = true;
     XE_FB_LOG("stop() enter");
     fControllerEnabled = false;
+    if (fActiveSurfaceId != 0) {
+        fSurfMgr.destroySurface(fActiveSurfaceId);
+        fActiveSurfaceId = 0;
+    }
+    fSurfMgr.shutdown();
+    fMemMgr.shutdown();
+    fGgtt.reset();
     fSoftBackend.shutdown();
     fEngine.reset();
     fProvider = nullptr;
@@ -48,6 +55,13 @@ void IntelXeFramebuffer::stop(IOService *provider) {
 }
 
 void IntelXeFramebuffer::free() {
+    if (fActiveSurfaceId != 0) {
+        fSurfMgr.destroySurface(fActiveSurfaceId);
+        fActiveSurfaceId = 0;
+    }
+    fSurfMgr.shutdown();
+    fMemMgr.shutdown();
+    fGgtt.reset();
     fSoftBackend.shutdown();
     IOFramebuffer::free();
 }
@@ -100,6 +114,29 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         XE_FB_LOG("enableController(): Software framebuffer allocation failed");
         fSoftBackend.shutdown();
         return kIOReturnNoMemory;
+    }
+
+    // Initialize GPU memory & GGTT subsystems (GGTT hardware backend remains read-only/disabled)
+    if (fGgtt.initialize(IntelXe::kGgttMaxApertureBytes, IntelXe::kGgttPageSize,
+                         IntelXe::kExpectedGmadrSize, &fHwGgttBackend) &&
+        fMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, &fGgtt) &&
+        fSurfMgr.initialize(&fMemMgr)) {
+        IntelXe::SurfaceCreateParams surfParams {};
+        surfParams.width       = active->width;
+        surfParams.height      = active->height;
+        surfParams.format      = IntelXe::PixelFormatKind::XRGB8888;
+        surfParams.tiling      = IntelXe::TilingMode::Linear;
+        surfParams.cpuVisible  = true;
+        surfParams.scanoutGoal = true;
+
+        if (fSurfMgr.createSurface(surfParams, fActiveSurfaceId)) {
+            const auto *surf = fSurfMgr.getSurface(fActiveSurfaceId);
+            if (surf) {
+                setProperty("IntelXeFB-SurfaceId", fActiveSurfaceId, 32);
+                setProperty("IntelXeFB-Stride64B", surf->layout.strideUnits64B, 32);
+                setProperty("IntelXeFB-ScanoutEligible", surf->scanoutEligible);
+            }
+        }
     }
 
     setProperty("IntelXeFB-Backend", "SoftwareBuffer");

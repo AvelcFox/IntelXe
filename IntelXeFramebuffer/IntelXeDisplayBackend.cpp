@@ -55,7 +55,29 @@ bool IntelXeHardwareDisplayBackend::initialize(const DisplayEngineSnapshot &deSn
 void IntelXeHardwareDisplayBackend::shutdown() {
     fDeSnap       = {};
     fHwSnap       = {};
+    fGgtt         = nullptr;
+    fMemMgr       = nullptr;
+    fSurfMgr      = nullptr;
     fPrereqsValid = false;
+}
+
+void IntelXeHardwareDisplayBackend::attachMemorySubsystems(IntelXeGGTT *ggtt,
+                                                           IntelXeMemoryManager *memMgr,
+                                                           IntelXeSurfaceManager *surfMgr) {
+    fGgtt    = ggtt;
+    fMemMgr  = memMgr;
+    fSurfMgr = surfMgr;
+}
+
+bool IntelXeHardwareDisplayBackend::prepareScanoutSurface(uint32_t surfaceId,
+                                                          ScanoutValidationResult &outResult) const {
+    outResult = {};
+    if (!fSurfMgr || !fSurfMgr->isInitialized()) {
+        outResult.reason = "hardware_backend_no_surface_manager";
+        return false;
+    }
+    outResult = fSurfMgr->validateForScanout(surfaceId);
+    return outResult.eligible;
 }
 
 bool IntelXeHardwareDisplayBackend::configureMode(const DisplayModeDesc &) {

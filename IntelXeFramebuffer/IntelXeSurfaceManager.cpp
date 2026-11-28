@@ -1,0 +1,354 @@
+#include "IntelXeSurfaceManager.hpp"
+
+namespace IntelXe {
+
+namespace {
+
+bool alignUpU32(uint32_t value, uint32_t align, uint32_t &outAligned) {
+    outAligned = 0;
+    if (align == 0 || value == 0) {
+        return false;
+    }
+    const uint64_t rem = static_cast<uint64_t>(value) % align;
+    const uint64_t res = (rem == 0) ? value : (static_cast<uint64_t>(value) + (align - rem));
+    if (res > UINT32_MAX) {
+        return false;
+    }
+    outAligned = static_cast<uint32_t>(res);
+    return true;
+}
+
+} // namespace
+
+IntelXeSurfaceManager::~IntelXeSurfaceManager() {
+    shutdown();
+}
+
+bool IntelXeSurfaceManager::bytesPerPixelForFormat(PixelFormatKind fmt, uint32_t &outBpp) {
+    switch (fmt) {
+        case PixelFormatKind::XRGB8888:
+        case PixelFormatKind::XRGB2101010:
+            outBpp = 4U;
+            return true;
+        case PixelFormatKind::YUV422:
+            outBpp = 2U;
+            return true;
+        default:
+            outBpp = 0U;
+            return false;
+    }
+}
+
+bool IntelXeSurfaceManager::isFormatSupportedForScanout(PixelFormatKind fmt) {
+    return (fmt == PixelFormatKind::XRGB8888 || fmt == PixelFormatKind::XRGB2101010);
+}
+
+bool IntelXeSurfaceManager::computeSurfaceLayout(const SurfaceCreateParams &params,
+                                                 SurfaceLayout &outLayout) {
+    outLayout = {};
+    if (params.width == 0 || params.height == 0 ||
+        params.width > kMaxSurfaceDimension || params.height > kMaxSurfaceDimension) {
+        return false;
+    }
+
+    uint32_t bpp = 0;
+    if (!bytesPerPixelForFormat(params.format, bpp)) {
+        return false;
+    }
+
+    uint32_t strideAlign = 0;
+    uint32_t heightAlign = 1U;
+    switch (params.tiling) {
+        case TilingMode::Linear:
+            strideAlign = kGen12LinearStrideAlign;
+            heightAlign = 1U;
+            break;
+        case TilingMode::XTiled:
+            strideAlign = kGen12XTiledWidthAlign;
+            heightAlign = kGen12XTiledHeightAlign;
+            break;
+        case TilingMode::YTiled:
+            strideAlign = kGen12YTiledWidthAlign;
+            heightAlign = kGen12YTiledHeightAlign;
+            break;
+        default:
+            return false;
+    }
+
+    const uint64_t rawRowBytes = static_cast<uint64_t>(params.width) * static_cast<uint64_t>(bpp);
+    if (rawRowBytes == 0 || rawRowBytes > UINT32_MAX) {
+        return false;
+    }
+
+    uint32_t strideBytes = 0;
+    if (!alignUpU32(static_cast<uint32_t>(rawRowBytes), strideAlign, strideBytes)) {
+        return false;
+    }
+
+    const uint32_t strideUnits64B = strideBytes / kGen12LinearStrideAlign;
+    if (strideUnits64B == 0 || strideUnits64B > kGen12MaxPlaneStride64B) {
+        return false;
+    }
+
+    uint32_t alignedHeight = 0;
+    if (!alignUpU32(params.height, heightAlign, alignedHeight)) {
+        return false;
+    }
+
+    const uint64_t rawSize = static_cast<uint64_t>(strideBytes) * static_cast<uint64_t>(alignedHeight);
+    const uint64_t pageMask = kGgttPageSize - 1ULL;
+    if (rawSize == 0 || rawSize > (UINT64_MAX - pageMask)) {
+        return false;
+    }
+    const uint64_t alignedSize = (rawSize + pageMask) & ~pageMask;
+    if (alignedSize == 0 || alignedSize > kMaxSingleAllocBytes) {
+        return false;
+    }
+
+    outLayout.width            = params.width;
+    outLayout.height           = params.height;
+    outLayout.format           = params.format;
+    outLayout.tiling           = params.tiling;
+    outLayout.bytesPerPixel    = bpp;
+    outLayout.strideBytes      = strideBytes;
+    outLayout.strideUnits64B   = strideUnits64B;
+    outLayout.alignedHeight    = alignedHeight;
+    outLayout.surfaceSizeBytes = alignedSize;
+    outLayout.surfaceAlign     = kGgttPageSize;
+    outLayout.valid            = true;
+    return true;
+}
+
+bool IntelXeSurfaceManager::initialize(IntelXeMemoryManager *memMgr) {
+    shutdown();
+    if (!memMgr || !memMgr->isInitialized()) {
+        return false;
+    }
+    fMemMgr      = memMgr;
+    fInitialized = true;
+    return true;
+}
+
+void IntelXeSurfaceManager::shutdown() {
+    for (size_t i = 0; i < kMaxSurfaces; ++i) {
+        if (fSurfaces[i].active) {
+            if (fMemMgr && fMemMgr->isInitialized() && fSurfaces[i].memoryObjectId != 0) {
+                fMemMgr->release(fSurfaces[i].memoryObjectId);
+            }
+            fSurfaces[i] = {};
+        }
+    }
+    fMemMgr      = nullptr;
+    fActiveCount = 0;
+    fNextId      = 1;
+    fInitialized = false;
+}
+
+bool IntelXeSurfaceManager::createSurface(const SurfaceCreateParams &params, uint32_t &outSurfaceId) {
+    outSurfaceId = 0;
+    if (!fInitialized || !fMemMgr || !fMemMgr->isInitialized() || fActiveCount >= kMaxSurfaces) {
+        return false;
+    }
+
+    SurfaceLayout layout {};
+    if (!computeSurfaceLayout(params, layout)) {
+        return false;
+    }
+
+    size_t freeIdx = kMaxSurfaces;
+    for (size_t i = 0; i < kMaxSurfaces; ++i) {
+        if (!fSurfaces[i].active) {
+            freeIdx = i;
+            break;
+        }
+    }
+    if (freeIdx >= kMaxSurfaces) {
+        return false;
+    }
+
+    uint32_t memFlags = MemFlags::GpuVisible | MemFlags::Contiguous | MemFlags::WriteCombine;
+    if (params.cpuVisible) {
+        memFlags |= MemFlags::CpuVisible;
+    }
+    if (params.scanoutGoal && isFormatSupportedForScanout(params.format)) {
+        memFlags |= MemFlags::ScanoutEligible;
+    }
+
+    uint32_t memId = 0;
+    if (!fMemMgr->allocate(layout.surfaceSizeBytes, layout.surfaceAlign,
+                           MemoryUsage::Framebuffer, memFlags, memId)) {
+        return false;
+    }
+
+    const GpuMemoryObject *memObj = fMemMgr->getObject(memId);
+    if (!memObj) {
+        fMemMgr->release(memId);
+        return false;
+    }
+
+    SurfaceDesc &surf = fSurfaces[freeIdx];
+    surf                 = {};
+    surf.surfaceId       = fNextId++;
+    surf.layout          = layout;
+    surf.memoryObjectId  = memId;
+    surf.cpuPhysAddr     = memObj->cpuPhysAddr;
+    surf.cpuVirtAddr     = memObj->cpuVirtAddr;
+    surf.ggttOffset      = memObj->ggttOffset;
+    surf.ggttMapped      = memObj->ggttMapped;
+    surf.scanoutEligible = false; // Explicitly NOT eligible until GGTT-mapped
+    surf.active          = true;
+
+    refreshScanoutEligibility(surf);
+    ++fActiveCount;
+    outSurfaceId = surf.surfaceId;
+    return true;
+}
+
+bool IntelXeSurfaceManager::destroySurface(uint32_t surfaceId) {
+    if (!fInitialized || surfaceId == 0) {
+        return false;
+    }
+    SurfaceDesc *surf = findSurface(surfaceId);
+    if (!surf) {
+        return false;
+    }
+
+    if (fMemMgr && fMemMgr->isInitialized() && surf->memoryObjectId != 0) {
+        fMemMgr->release(surf->memoryObjectId);
+    }
+
+    *surf = {};
+    if (fActiveCount > 0) {
+        --fActiveCount;
+    }
+    return true;
+}
+
+bool IntelXeSurfaceManager::bindToGgtt(uint32_t surfaceId, GgttCachePolicy cache) {
+    if (!fInitialized || !fMemMgr || !fMemMgr->isInitialized()) {
+        return false;
+    }
+    SurfaceDesc *surf = findSurface(surfaceId);
+    if (!surf) {
+        return false;
+    }
+    if (!fMemMgr->mapToGgtt(surf->memoryObjectId, cache, surf->layout.surfaceAlign)) {
+        return false;
+    }
+    const GpuMemoryObject *memObj = fMemMgr->getObject(surf->memoryObjectId);
+    if (!memObj) {
+        return false;
+    }
+    surf->ggttOffset = memObj->ggttOffset;
+    surf->ggttMapped = memObj->ggttMapped;
+    refreshScanoutEligibility(*surf);
+    return true;
+}
+
+bool IntelXeSurfaceManager::unbindFromGgtt(uint32_t surfaceId) {
+    if (!fInitialized || !fMemMgr || !fMemMgr->isInitialized()) {
+        return false;
+    }
+    SurfaceDesc *surf = findSurface(surfaceId);
+    if (!surf) {
+        return false;
+    }
+    const bool ok = fMemMgr->unmapFromGgtt(surf->memoryObjectId);
+    surf->ggttOffset      = kInvalidGgttOffset;
+    surf->ggttMapped      = false;
+    surf->scanoutEligible = false;
+    return ok;
+}
+
+void IntelXeSurfaceManager::refreshScanoutEligibility(SurfaceDesc &surf) const {
+    surf.scanoutEligible = false;
+    if (!surf.active || !surf.layout.valid) {
+        return;
+    }
+    if (!isFormatSupportedForScanout(surf.layout.format)) {
+        return;
+    }
+    if (!fMemMgr) {
+        return;
+    }
+    const GpuMemoryObject *memObj = fMemMgr->getObject(surf.memoryObjectId);
+    if (!memObj || !memObj->allocated || !(memObj->flags & MemFlags::ScanoutEligible)) {
+        return;
+    }
+    if (!surf.ggttMapped || surf.ggttOffset == kInvalidGgttOffset) {
+        return;
+    }
+    if ((surf.ggttOffset & (kGgttPageSize - 1ULL)) != 0) {
+        return;
+    }
+    if (surf.ggttOffset > 0xFFFFFFFFULL ||
+        surf.layout.surfaceSizeBytes > (0x100000000ULL - surf.ggttOffset)) {
+        return;
+    }
+    surf.scanoutEligible = true;
+}
+
+ScanoutValidationResult IntelXeSurfaceManager::validateForScanout(uint32_t surfaceId) const {
+    ScanoutValidationResult res {};
+    if (!fInitialized) {
+        res.reason = "surface_manager_uninitialized";
+        return res;
+    }
+    const SurfaceDesc *surf = findSurfaceConst(surfaceId);
+    if (!surf) {
+        res.reason = "surface_not_found";
+        return res;
+    }
+    if (!surf->layout.valid) {
+        res.reason = "invalid_layout";
+        return res;
+    }
+    if (!isFormatSupportedForScanout(surf->layout.format)) {
+        res.reason = "unsupported_scanout_format";
+        return res;
+    }
+    if (!surf->ggttMapped || surf->ggttOffset == kInvalidGgttOffset) {
+        res.reason = "not_ggtt_mapped";
+        return res;
+    }
+    if (!surf->scanoutEligible) {
+        res.reason = "not_scanout_eligible";
+        return res;
+    }
+
+    res.eligible       = true;
+    res.planeSurfReg   = static_cast<uint32_t>(surf->ggttOffset) & Regs::kPlaneSurfAddrMask;
+    res.planeStrideReg = surf->layout.strideUnits64B & Regs::kPlaneStrideMask;
+    res.reason         = "ready_for_scanout";
+    return res;
+}
+
+const SurfaceDesc *IntelXeSurfaceManager::getSurface(uint32_t surfaceId) const {
+    return findSurfaceConst(surfaceId);
+}
+
+SurfaceDesc *IntelXeSurfaceManager::findSurface(uint32_t surfaceId) {
+    if (surfaceId == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < kMaxSurfaces; ++i) {
+        if (fSurfaces[i].active && fSurfaces[i].surfaceId == surfaceId) {
+            return &fSurfaces[i];
+        }
+    }
+    return nullptr;
+}
+
+const SurfaceDesc *IntelXeSurfaceManager::findSurfaceConst(uint32_t surfaceId) const {
+    if (surfaceId == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < kMaxSurfaces; ++i) {
+        if (fSurfaces[i].active && fSurfaces[i].surfaceId == surfaceId) {
+            return &fSurfaces[i];
+        }
+    }
+    return nullptr;
+}
+
+} // namespace IntelXe

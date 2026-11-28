@@ -1,0 +1,295 @@
+#include "IntelXeMemoryManager.hpp"
+
+#ifdef KERNEL
+#include <IOKit/IOLib.h>
+#define XE_MM_LOG(fmt, ...) IOLog("[IntelXeMM] " fmt "\n", ##__VA_ARGS__)
+#endif
+
+namespace IntelXe {
+
+IntelXeMemoryManager::~IntelXeMemoryManager() {
+    shutdown();
+}
+
+bool IntelXeMemoryManager::isPowerOfTwo(uint64_t val) {
+    return val != 0 && (val & (val - 1ULL)) == 0;
+}
+
+bool IntelXeMemoryManager::alignUpPage(uint64_t sizeBytes, uint64_t &outAligned) {
+    outAligned = 0;
+    if (sizeBytes == 0) {
+        return false;
+    }
+    const uint64_t mask = kGgttPageSize - 1ULL;
+    if (sizeBytes > (UINT64_MAX - mask)) {
+        return false;
+    }
+    outAligned = (sizeBytes + mask) & ~mask;
+    return outAligned != 0;
+}
+
+bool IntelXeMemoryManager::initialize(uint64_t budgetBytes, IntelXeGGTT *ggtt) {
+    shutdown();
+    if (budgetBytes == 0 || budgetBytes > kDefaultGraphicsBudgetBytes * 4ULL) {
+        return false;
+    }
+    fBudgetBytes  = budgetBytes;
+    fGgtt         = ggtt;
+    fInitialized  = true;
+    return true;
+}
+
+void IntelXeMemoryManager::shutdown() {
+    for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
+        if (fSlots[i].obj.allocated) {
+            destroySlot(fSlots[i]);
+        }
+    }
+    fGgtt                 = nullptr;
+    fBudgetBytes          = 0;
+    fAllocatedBytes       = 0;
+    fActiveCount          = 0;
+    fNextId               = 1;
+    fInitialized          = false;
+    fSimulateAllocFailure = false;
+}
+
+void IntelXeMemoryManager::destroySlot(Slot &slot) {
+    if (slot.obj.ggttMapped && fGgtt && fGgtt->isInitialized()) {
+        fGgtt->unmapAndFree(slot.obj.ggttAllocId);
+    }
+
+#ifdef KERNEL
+    if (slot.descriptor) {
+        slot.descriptor->complete();
+        slot.descriptor->release();
+        slot.descriptor = nullptr;
+    }
+#endif
+
+    if (fAllocatedBytes >= slot.obj.sizeBytes) {
+        fAllocatedBytes -= slot.obj.sizeBytes;
+    } else {
+        fAllocatedBytes = 0;
+    }
+    if (fActiveCount > 0) {
+        --fActiveCount;
+    }
+    slot.obj = {};
+}
+
+bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, MemoryUsage usage,
+                                    uint32_t flags, uint32_t &outId) {
+    outId = 0;
+    if (!fInitialized || fActiveCount >= kMaxMemoryObjects) {
+        return false;
+    }
+    if (fSimulateAllocFailure) {
+        return false;
+    }
+
+    uint64_t alignedSize = 0;
+    if (!alignUpPage(sizeBytes, alignedSize) || alignedSize > kMaxSingleAllocBytes) {
+        return false;
+    }
+
+    const uint64_t effAlign = (alignBytes == 0) ? kGgttPageSize : alignBytes;
+    if (effAlign < kGgttPageSize || !isPowerOfTwo(effAlign)) {
+        return false;
+    }
+
+    // Budget check (overflow-safe)
+    if (alignedSize > fBudgetBytes || fAllocatedBytes > (fBudgetBytes - alignedSize)) {
+        return false;
+    }
+
+    size_t freeIdx = kMaxMemoryObjects;
+    for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
+        if (!fSlots[i].obj.allocated) {
+            freeIdx = i;
+            break;
+        }
+    }
+    if (freeIdx >= kMaxMemoryObjects) {
+        return false;
+    }
+
+    uint64_t physAddr = 0;
+    void    *virtAddr = nullptr;
+
+#ifdef KERNEL
+    IOOptionBits options = kIODirectionInOut | kIOMemoryPhysicallyContiguous;
+    if (flags & MemFlags::CpuVisible) {
+        options |= kIOMemoryKernelUserShared;
+    }
+    if (flags & MemFlags::WriteCombine) {
+        options |= kIOMapWriteCombineCache;
+    } else if (flags & MemFlags::Uncached) {
+        options |= kIOMapInhibitCache;
+    }
+
+    IOBufferMemoryDescriptor *desc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task,
+        options,
+        static_cast<mach_vm_size_t>(alignedSize),
+        0);
+    if (!desc) {
+        XE_MM_LOG("IOBufferMemoryDescriptor allocation failed (%llu bytes)",
+                  static_cast<unsigned long long>(alignedSize));
+        return false;
+    }
+    if (desc->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        desc->release();
+        return false;
+    }
+
+    IOByteCount segLen = 0;
+    const IOPhysicalAddress segPhys = desc->getPhysicalSegment(0, &segLen);
+    if (segPhys == 0 || segLen < alignedSize || !IntelXeGGTT::isValidPhysAddr(static_cast<uint64_t>(segPhys))) {
+        desc->complete();
+        desc->release();
+        return false;
+    }
+    physAddr = static_cast<uint64_t>(segPhys);
+    if (flags & MemFlags::CpuVisible) {
+        virtAddr = desc->getBytesNoCopy();
+        if (virtAddr) {
+            bzero(virtAddr, static_cast<size_t>(alignedSize));
+        }
+    }
+    fSlots[freeIdx].descriptor = desc;
+#else
+    // Host-side deterministic physical backing simulation (aligned to effAlign)
+    const uint64_t alignMask = effAlign - 1ULL;
+    if (fSimPhysCursor > (kTglMaxPhysAddr - alignedSize - alignMask)) {
+        return false;
+    }
+    physAddr = (fSimPhysCursor + alignMask) & ~alignMask;
+    if (!IntelXeGGTT::isValidPhysAddr(physAddr)) {
+        return false;
+    }
+    fSimPhysCursor = physAddr + alignedSize;
+    virtAddr = nullptr;
+#endif
+
+    GpuMemoryObject &obj = fSlots[freeIdx].obj;
+    obj.id          = fNextId++;
+    obj.sizeBytes   = alignedSize;
+    obj.alignBytes  = effAlign;
+    obj.cpuPhysAddr = physAddr;
+    obj.cpuVirtAddr = virtAddr;
+    obj.ggttOffset  = kInvalidGgttOffset;
+    obj.ggttAllocId = 0;
+    obj.refCount    = 1;
+    obj.domain      = MemoryDomain::SystemMemory;
+    obj.usage       = usage;
+    obj.flags       = flags;
+    obj.ggttMapped  = false;
+    obj.allocated   = true;
+
+    fAllocatedBytes += alignedSize;
+    ++fActiveCount;
+    outId = obj.id;
+    return true;
+}
+
+bool IntelXeMemoryManager::retain(uint32_t id) {
+    if (!fInitialized || id == 0) {
+        return false;
+    }
+    Slot *slot = findSlot(id);
+    if (!slot || slot->obj.refCount == UINT32_MAX) {
+        return false;
+    }
+    ++slot->obj.refCount;
+    return true;
+}
+
+bool IntelXeMemoryManager::release(uint32_t id) {
+    if (!fInitialized || id == 0) {
+        return false;
+    }
+    Slot *slot = findSlot(id);
+    if (!slot || slot->obj.refCount == 0) {
+        return false;
+    }
+    --slot->obj.refCount;
+    if (slot->obj.refCount == 0) {
+        destroySlot(*slot);
+    }
+    return true;
+}
+
+bool IntelXeMemoryManager::mapToGgtt(uint32_t id, GgttCachePolicy cache, uint64_t alignBytes) {
+    if (!fInitialized || !fGgtt || !fGgtt->isInitialized()) {
+        return false;
+    }
+    Slot *slot = findSlot(id);
+    if (!slot) {
+        return false;
+    }
+    if (slot->obj.ggttMapped) {
+        return true;
+    }
+
+    GgttRange range {};
+    if (!fGgtt->allocateRange(slot->obj.sizeBytes, alignBytes, range)) {
+        return false;
+    }
+    if (!fGgtt->mapContiguous(range.allocId, slot->obj.cpuPhysAddr, cache)) {
+        fGgtt->unmapAndFree(range.allocId);
+        return false;
+    }
+
+    slot->obj.ggttOffset  = range.ggttOffset;
+    slot->obj.ggttAllocId = range.allocId;
+    slot->obj.ggttMapped  = true;
+    return true;
+}
+
+bool IntelXeMemoryManager::unmapFromGgtt(uint32_t id) {
+    if (!fInitialized || !fGgtt || !fGgtt->isInitialized()) {
+        return false;
+    }
+    Slot *slot = findSlot(id);
+    if (!slot || !slot->obj.ggttMapped) {
+        return false;
+    }
+
+    const bool ok = fGgtt->unmapAndFree(slot->obj.ggttAllocId);
+    slot->obj.ggttOffset  = kInvalidGgttOffset;
+    slot->obj.ggttAllocId = 0;
+    slot->obj.ggttMapped  = false;
+    return ok;
+}
+
+const GpuMemoryObject *IntelXeMemoryManager::getObject(uint32_t id) const {
+    const Slot *slot = findSlotConst(id);
+    return slot ? &slot->obj : nullptr;
+}
+
+IntelXeMemoryManager::Slot *IntelXeMemoryManager::findSlot(uint32_t id) {
+    if (id == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
+        if (fSlots[i].obj.allocated && fSlots[i].obj.id == id) {
+            return &fSlots[i];
+        }
+    }
+    return nullptr;
+}
+
+const IntelXeMemoryManager::Slot *IntelXeMemoryManager::findSlotConst(uint32_t id) const {
+    if (id == 0) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
+        if (fSlots[i].obj.allocated && fSlots[i].obj.id == id) {
+            return &fSlots[i];
+        }
+    }
+    return nullptr;
+}
+
+} // namespace IntelXe
