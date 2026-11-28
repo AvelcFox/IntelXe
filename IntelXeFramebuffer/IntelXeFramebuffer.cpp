@@ -35,33 +35,46 @@ bool IntelXeFramebuffer::start(IOService *provider) {
 }
 
 void IntelXeFramebuffer::stop(IOService *provider) {
+    if (fStopped) {
+        return;
+    }
+    fStopped = true;
     XE_FB_LOG("stop() enter");
     fControllerEnabled = false;
-    fFbMem.release();
+    fSoftBackend.shutdown();
     fEngine.reset();
     fProvider = nullptr;
     IOFramebuffer::stop(provider);
 }
 
 void IntelXeFramebuffer::free() {
-    fFbMem.release();
+    fSoftBackend.shutdown();
     IOFramebuffer::free();
 }
 
 IOReturn IntelXeFramebuffer::enableController(void) {
     XE_FB_LOG("enableController() enter");
+    if (fControllerEnabled) {
+        return kIOReturnSuccess;
+    }
     if (!fProvider) {
         return kIOReturnNotReady;
     }
 
-    if (!fEngine.ingestSnapshots(fProvider->displaySnapshot(), fProvider->hardwareSnapshot())) {
+    const auto &deSnap = fProvider->displaySnapshot();
+    const auto &hwSnap = fProvider->hardwareSnapshot();
+    if (!fEngine.ingestSnapshots(deSnap, hwSnap)) {
         XE_FB_LOG("enableController(): Display snapshots unavailable");
         return kIOReturnDeviceError;
     }
 
-    // Attempt EDID over AUX (safely returns AuxStatus::Disabled in current stage)
-    const IntelXe::AuxStatus auxSt =
-        IntelXe::IntelXeDisplayEngine::readEdidBlockOverAux(fAux, 0, fEdidBlock0);
+    if (!fSoftBackend.initialize(deSnap, hwSnap)) {
+        XE_FB_LOG("enableController(): SoftwareDisplayBackend initialization failed");
+        return kIOReturnError;
+    }
+
+    // Attempt EDID via backend (returns AuxStatus::Disabled for Software/read-only stage)
+    const IntelXe::AuxStatus auxSt = fSoftBackend.readEdidBlock(0, fEdidBlock0);
     if (auxSt == IntelXe::AuxStatus::Ok &&
         fEngine.configureFromEdid(fEdidBlock0, sizeof(fEdidBlock0))) {
         fHasEdid = true;
@@ -70,6 +83,7 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         fHasEdid = false;
         if (!fEngine.configureFromProbedSnapshot()) {
             XE_FB_LOG("enableController(): No valid display mode from EDID or UEFI snapshot");
+            fSoftBackend.shutdown();
             return kIOReturnUnsupported;
         }
         XE_FB_LOG("enableController(): Configured mode from UEFI snapshot (AUX status=%u)",
@@ -78,18 +92,20 @@ IOReturn IntelXeFramebuffer::enableController(void) {
 
     const IntelXe::DisplayModeDesc *active = fEngine.activeMode();
     if (!active) {
+        fSoftBackend.shutdown();
         return kIOReturnError;
     }
 
-    if (!fFbMem.allocateSoftwareBuffer(active->width, active->height, 4U)) {
+    if (!fSoftBackend.configureMode(*active)) {
         XE_FB_LOG("enableController(): Software framebuffer allocation failed");
+        fSoftBackend.shutdown();
         return kIOReturnNoMemory;
     }
 
     setProperty("IntelXeFB-Backend", "SoftwareBuffer");
     setProperty("IntelXeFB-Width", active->width, 32);
     setProperty("IntelXeFB-Height", active->height, 32);
-    setProperty("IntelXeFB-BytesPerRow", fFbMem.layout().bytesPerRow, 32);
+    setProperty("IntelXeFB-BytesPerRow", fSoftBackend.memory().layout().bytesPerRow, 32);
 
     fControllerEnabled = true;
     XE_FB_LOG("enableController() ready: %ux%u (SoftwareBuffer)", active->width, active->height);
@@ -100,14 +116,12 @@ IODeviceMemory *IntelXeFramebuffer::getApertureRange(IOPixelAperture aperture) {
     if (aperture != kIOFBSystemAperture || !fControllerEnabled) {
         return nullptr;
     }
-    return fFbMem.createApertureDeviceMemory();
+    return fSoftBackend.memory().createApertureDeviceMemory();
 }
 
 IODeviceMemory *IntelXeFramebuffer::getVRAMRange(void) {
-    if (!fControllerEnabled) {
-        return nullptr;
-    }
-    return fFbMem.createApertureDeviceMemory();
+    // SoftwareBuffer resides in system RAM, NOT dedicated VRAM.
+    return nullptr;
 }
 
 const char *IntelXeFramebuffer::getPixelFormats(void) {
@@ -207,7 +221,7 @@ IOReturn IntelXeFramebuffer::setDisplayMode(IODisplayModeID displayMode, IOIndex
     if (!m) {
         return kIOReturnBadArgument;
     }
-    if (!fFbMem.allocateSoftwareBuffer(m->width, m->height, 4U)) {
+    if (!fSoftBackend.configureMode(*m)) {
         return kIOReturnNoMemory;
     }
     fEngine.selectMode(m->modeId);
@@ -283,6 +297,13 @@ IOReturn IntelXeFramebuffer::getAttributeForConnection(IOIndex connectIndex, IOS
     }
     if (attribute == kConnectionSupportsHLDDCSense) {
         return fHasEdid ? kIOReturnSuccess : kIOReturnUnsupported;
+    }
+    if (attribute == kConnectionCheckEnable || attribute == kConnectionEnable) {
+        if (!value) {
+            return kIOReturnBadArgument;
+        }
+        *value = fControllerEnabled ? 1U : 0U;
+        return kIOReturnSuccess;
     }
     return IOFramebuffer::getAttributeForConnection(connectIndex, attribute, value);
 }

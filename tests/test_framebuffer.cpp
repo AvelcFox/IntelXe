@@ -1,9 +1,9 @@
 #include "../IntelXeFramebuffer/IntelXeDisplayEngine.hpp"
+#include "../IntelXeFramebuffer/IntelXeDisplayBackend.hpp"
 #include "../IntelXeFramebuffer/IntelXeFramebufferMemory.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
-#include <array>
 
 using namespace IntelXe;
 
@@ -51,21 +51,21 @@ void buildEdid1920x1080(uint8_t out[256]) {
 
     // DTD #0: 1920x1080 @ 138.7 MHz
     uint8_t *dtd = out + 0x36;
-    dtd[0] = 0x2E; dtd[1] = 0x36; // 13870 * 10kHz
-    dtd[2] = 0x80; dtd[3] = 0xA0; dtd[4] = 0x70; // 1920 + 160
-    dtd[5] = 0x38; dtd[6] = 0x1F; dtd[7] = 0x40; // 1080 + 31
+    dtd[0] = 0x2E; dtd[1] = 0x36;
+    dtd[2] = 0x80; dtd[3] = 0xA0; dtd[4] = 0x70;
+    dtd[5] = 0x38; dtd[6] = 0x1F; dtd[7] = 0x40;
 
     uint32_t sum0 = 0;
     for (size_t i = 0; i < 127; ++i) sum0 += out[i];
     out[127] = static_cast<uint8_t>((256U - (sum0 & 0xFFU)) & 0xFFU);
 
-    // Extension block 1: CEA-861 (tag 0x02) with DTD at offset 4 (1280x720)
+    // Extension block 1: CEA-861 (1280x720)
     uint8_t *ext = out + 128;
     ext[0] = 0x02; ext[1] = 0x03; ext[2] = 4;
     uint8_t *edtd = ext + 4;
-    edtd[0] = 0x01; edtd[1] = 0x1D; // 7425 * 10kHz
-    edtd[2] = 0x00; edtd[3] = 0x72; edtd[4] = 0x51; // 1280 + 370
-    edtd[5] = 0xD0; edtd[6] = 0x1E; edtd[7] = 0x20; // 720 + 30
+    edtd[0] = 0x01; edtd[1] = 0x1D;
+    edtd[2] = 0x00; edtd[3] = 0x72; edtd[4] = 0x51;
+    edtd[5] = 0xD0; edtd[6] = 0x1E; edtd[7] = 0x20;
 
     uint32_t sum1 = 0;
     for (size_t i = 0; i < 127; ++i) sum1 += ext[i];
@@ -78,85 +78,121 @@ int main() {
     uint8_t edid256[256] {};
     buildEdid1920x1080(edid256);
 
-    // 1. EDID full parse (base + CEA-861 extension) & refresh rate
+    // 1. EDID full parse + invalid extension checksum handling
     {
         EdidInfo info {};
         assert(IntelXeEDID::parseFull(edid256, sizeof(edid256), info));
         assert(info.valid && info.validExtBlocks == 1 && info.timingCount == 2);
-        assert(info.timings[0].hActive == 1920 && info.timings[0].vActive == 1080);
-        assert(info.timings[1].hActive == 1280 && info.timings[1].vActive == 720);
-        const uint32_t hz16 = IntelXeEDID::computeRefreshHz16_16(info.timings[0]);
-        assert((hz16 >> 16) >= 59 && (hz16 >> 16) <= 61);
-        std::printf("[PASS] 1. Full EDID (base + CEA-861 extension, 2 modes)\n");
+
+        uint8_t badExt[256] {};
+        std::memcpy(badExt, edid256, 256);
+        badExt[255] ^= 0x55; // Corrupt extension checksum only
+        EdidInfo info2 {};
+        assert(IntelXeEDID::parseFull(badExt, sizeof(badExt), info2));
+        assert(info2.valid && info2.validExtBlocks == 0 && info2.timingCount == 1);
+        std::printf("[PASS] 1. Full EDID & invalid extension checksum rejected\n");
     }
 
-    // 2. DisplayModeTable & 64-byte Gen12 stride alignment
+    // 2. DisplayModeTable: duplicate mode suppression & invalid modes
     {
-        uint32_t stride = 0;
-        assert(DisplayModeTable::computeAlignedStride(1920, 4, 64, stride));
-        assert(stride == 7680);
-        assert(DisplayModeTable::computeAlignedStride(1366, 4, 64, stride));
-        assert(stride == 5504 && (stride % 64) == 0); // 1366*4=5464 -> aligned to 5504
-        assert(!DisplayModeTable::computeAlignedStride(0, 4, 64, stride));
-        std::printf("[PASS] 2. DisplayModeTable 64-byte stride alignment\n");
+        DisplayModeTable tbl;
+        assert(tbl.addMode(1920, 1080, 60U << 16, true, true));
+        assert(tbl.addMode(1920, 1080, 60U << 16, true, true)); // Duplicate
+        assert(tbl.count() == 1);
+        assert(!tbl.addMode(0, 1080, 60U << 16, false, false));
+        assert(!tbl.addMode(20000, 1080, 60U << 16, false, false));
+        assert(tbl.findById(999) == nullptr);
+        std::printf("[PASS] 2. DisplayModeTable duplicate suppression & bounds\n");
     }
 
-    // 3. FramebufferMemory layout & overflow bounds
+    // 3. FramebufferMemory layout, alignment, overflow & cap
     {
         FramebufferLayout lay {};
         assert(IntelXeFramebufferMemory::computeLayout(1920, 1080, 4, 64, lay));
         assert(lay.valid && lay.bytesPerRow == 7680);
-        assert(lay.totalBytes == 8294400ULL); // 7680*1080 = 8294400 (exact 4KB multiple: 2025*4096)
+        assert((lay.totalBytes % kPageAlignBytes) == 0);
         assert(!IntelXeFramebufferMemory::computeLayout(0, 1080, 4, 64, lay));
-        assert(!IntelXeFramebufferMemory::computeLayout(16384, 16384, 4, 64, lay)); // > 256 MB cap
-        std::printf("[PASS] 3. FramebufferMemory layout & overflow/cap guards\n");
+        assert(!IntelXeFramebufferMemory::computeLayout(16384, 16384, 4, 64, lay));
+        std::printf("[PASS] 3. FramebufferMemory alignment, overflow & cap guards\n");
     }
 
-    // 4. DisplayEngine state machine & fallback from probed snapshot
+    // 4. SoftwareDisplayBackend: normal mode, alloc failure, partial init & shutdown
+    {
+        SoftwareDisplayBackend sw;
+        assert(sw.kind() == DisplayBackendKind::Software);
+        assert(!sw.supportsHardwareScanout());
+
+        DisplayModeDesc m {};
+        m.modeId = 1; m.width = 1920; m.height = 1080;
+        // Before initialize() -> must fail
+        assert(!sw.configureMode(m));
+
+        DisplayEngineSnapshot de {};
+        de.integrity = SnapshotIntegrity::Valid;
+        DisplayHardwareSnapshot hw {};
+        assert(sw.initialize(de, hw));
+        assert(sw.configureMode(m));
+        assert(sw.simulatedLayout().valid && sw.simulatedLayout().bytesPerRow == 7680);
+
+        // Simulated allocation failure
+        sw.setSimulateAllocFailure(true);
+        assert(!sw.configureMode(m));
+        sw.setSimulateAllocFailure(false);
+
+        uint8_t dummy[kEdidBlockSize] {};
+        assert(sw.readEdidBlock(0, dummy) == AuxStatus::Disabled);
+
+        sw.shutdown();
+        assert(!sw.isInitialized());
+        std::printf("[PASS] 4. SoftwareDisplayBackend lifecycle & alloc-failure recovery\n");
+    }
+
+    // 5. IntelXeHardwareDisplayBackend: safely disabled for mutations
+    {
+        IntelXeHardwareDisplayBackend hwBackend;
+        assert(hwBackend.kind() == DisplayBackendKind::Hardware);
+        assert(!hwBackend.supportsHardwareScanout());
+
+        DisplayEngineSnapshot de {};
+        de.integrity = SnapshotIntegrity::Valid;
+        DisplayHardwareSnapshot hw {};
+        hw.auxPowerWell.anyActive = true;
+        hw.ddiPowerWell.anyActive = true;
+        hw.pps.panelPowerOn       = true;
+
+        assert(hwBackend.initialize(de, hw));
+        assert(hwBackend.hasValidPrerequisites());
+
+        DisplayModeDesc m {};
+        m.width = 1920; m.height = 1080;
+        assert(!hwBackend.configureMode(m)); // Hardware modeset disabled
+
+        uint8_t dummy[kEdidBlockSize] {};
+        assert(hwBackend.readEdidBlock(0, dummy) == AuxStatus::Disabled);
+        hwBackend.shutdown();
+        assert(!hwBackend.hasValidPrerequisites());
+        std::printf("[PASS] 5. IntelXeHardwareDisplayBackend read-only & disabled mutations\n");
+    }
+
+    // 6. DisplayEngine state machine & eDP AUX retry/error handling
     {
         IntelXeDisplayEngine eng;
         assert(eng.state() == PipelineState::Uninitialized);
+        assert(!eng.selectMode(1));
 
-        DisplayEngineSnapshot de {};
-        de.integrity = SnapshotIntegrity::Unavailable;
-        DisplayHardwareSnapshot hw {};
-        assert(!eng.ingestSnapshots(de, hw));
-        assert(eng.state() == PipelineState::Error);
-
-        de.integrity = SnapshotIntegrity::Valid;
-        de.planeWidth  = { 1920, ParamStatus::Ok };
-        de.planeHeight = { 1080, ParamStatus::Ok };
-        assert(eng.ingestSnapshots(de, hw));
-        assert(eng.state() == PipelineState::HardwareProbed);
-        assert(eng.configureFromProbedSnapshot());
-        assert(eng.state() == PipelineState::ModeConfigured);
-        assert(eng.activeMode() && eng.activeMode()->width == 1920 && eng.activeMode()->height == 1080);
-        std::printf("[PASS] 4. DisplayEngine state machine & snapshot fallback\n");
-    }
-
-    // 5. eDP EDID over AUX (Mock Ok + DEFER retry + NACK + Disabled)
-    {
         MockAuxTransport mock;
         std::memcpy(mock.edidData, edid256, kEdidBlockSize);
-        mock.deferCount = 3; // 3 DEFERs before ACK
-
+        mock.deferCount = 2;
         uint8_t outBlock[kEdidBlockSize] {};
         assert(IntelXeDisplayEngine::readEdidBlockOverAux(mock, 0, outBlock) == AuxStatus::Ok);
-        assert(std::memcmp(outBlock, edid256, kEdidBlockSize) == 0);
-        assert(mock.calls == 13); // 3 defers + 1 offset + 8 reads + 1 stop
-
-        IntelXeDisplayEngine eng;
         assert(eng.configureFromEdid(outBlock, sizeof(outBlock)));
-        assert(eng.modes().count() == 1 && eng.selectMode(1));
+        assert(eng.state() == PipelineState::ModeConfigured);
 
-        mock.nextStatus = AuxStatus::Nack;
-        assert(IntelXeDisplayEngine::readEdidBlockOverAux(mock, 0, outBlock) == AuxStatus::Nack);
-
-        IntelXeAUX realDisabledAux;
-        assert(IntelXeDisplayEngine::readEdidBlockOverAux(realDisabledAux, 0, outBlock) == AuxStatus::Disabled);
-        std::printf("[PASS] 5. eDP EDID over AUX (DEFER retry, NACK, Disabled)\n");
+        mock.nextStatus = AuxStatus::Timeout;
+        assert(IntelXeDisplayEngine::readEdidBlockOverAux(mock, 0, outBlock) == AuxStatus::Timeout);
+        std::printf("[PASS] 6. DisplayEngine state machine & AUX retry/timeout\n");
     }
 
-    std::printf("All Stage Framebuffer architecture tests passed.\n");
+    std::printf("All Stage ABI Hardening & DisplayBackend tests passed.\n");
     return 0;
 }

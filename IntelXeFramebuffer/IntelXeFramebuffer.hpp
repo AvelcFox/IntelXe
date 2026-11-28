@@ -2,7 +2,7 @@
 
 #include <IOKit/graphics/IOFramebuffer.h>
 #include "IntelXeDisplayEngine.hpp"
-#include "IntelXeFramebufferMemory.hpp"
+#include "IntelXeDisplayBackend.hpp"
 
 class IntelXePCI;
 
@@ -61,9 +61,9 @@ public:
 private:
     IntelXePCI                       *fProvider = nullptr;
     IntelXe::IntelXeDisplayEngine     fEngine {};
-    IntelXe::IntelXeFramebufferMemory fFbMem {};
-    IntelXe::IntelXeAUX               fAux {};
+    IntelXe::SoftwareDisplayBackend   fSoftBackend {};
     bool                              fControllerEnabled = false;
+    bool                              fStopped           = false;
     uint8_t                           fEdidBlock0[IntelXe::kEdidBlockSize] {};
     bool                              fHasEdid = false;
     UInt32                            fPowerState = 1;

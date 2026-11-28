@@ -74,6 +74,7 @@ CPP_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayMode.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeFramebufferMemory.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayEngine.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayBackend.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeFramebuffer.cpp"
 )
 
