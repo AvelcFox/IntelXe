@@ -22,7 +22,9 @@ size_t AuxPacketCodec::pack(const AuxRequest &req, uint32_t outWords[5]) {
         (req.cmd & 0x0FU) | ((!isNative && req.mot) ? 0x04U : 0x00U));
 
     uint8_t buf[kDpAuxMaxPacketBytes] = {};
-    buf[0] = static_cast<uint8_t>((cmdByte << 4) | ((req.address >> 16) & 0x0FU));
+    buf[0] = static_cast<uint8_t>(
+        ((static_cast<uint32_t>(cmdByte) & 0x0FU) << 4) |
+        ((req.address >> 16) & 0x0FU));
     buf[1] = static_cast<uint8_t>((req.address >> 8) & 0xFFU);
     buf[2] = static_cast<uint8_t>(req.address & 0xFFU);
 

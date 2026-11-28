@@ -49,7 +49,8 @@ bool IntelXeEDID::parseBaseBlock(const uint8_t *block, size_t len, EdidInfo &out
     }
 
     // Manufacturer ID (bytes 8..9, big-endian 5-bit compressed ASCII: 1='A'..26='Z')
-    const uint16_t mfgRaw = (static_cast<uint16_t>(block[8]) << 8) | block[9];
+    const uint16_t mfgRaw = static_cast<uint16_t>(
+        (static_cast<uint32_t>(block[8]) << 8) | static_cast<uint32_t>(block[9]));
     const uint8_t c0 = static_cast<uint8_t>((mfgRaw >> 10) & 0x1FU);
     const uint8_t c1 = static_cast<uint8_t>((mfgRaw >> 5)  & 0x1FU);
     const uint8_t c2 = static_cast<uint8_t>(mfgRaw         & 0x1FU);
@@ -67,8 +68,8 @@ bool IntelXeEDID::parseBaseBlock(const uint8_t *block, size_t len, EdidInfo &out
         outInfo.manufacturerValid = false;
     }
 
-    outInfo.productCode = static_cast<uint16_t>(block[10]) |
-                          (static_cast<uint16_t>(block[11]) << 8);
+    outInfo.productCode = static_cast<uint16_t>(
+        static_cast<uint32_t>(block[10]) | (static_cast<uint32_t>(block[11]) << 8));
     outInfo.serialNumber = static_cast<uint32_t>(block[12])        |
                            (static_cast<uint32_t>(block[13]) << 8) |
                            (static_cast<uint32_t>(block[14]) << 16)|
@@ -81,31 +82,21 @@ bool IntelXeEDID::parseBaseBlock(const uint8_t *block, size_t len, EdidInfo &out
 
     // Detailed Timing Descriptor #0 at offset 0x36 (54)
     const uint8_t *dtd = block + 0x36;
-    const uint16_t pixelClk10Khz = static_cast<uint16_t>(dtd[0]) |
-                                   (static_cast<uint16_t>(dtd[1]) << 8);
+    const uint16_t pixelClk10Khz = static_cast<uint16_t>(
+        static_cast<uint32_t>(dtd[0]) | (static_cast<uint32_t>(dtd[1]) << 8));
     if (pixelClk10Khz != 0) {
         EdidDetailedTiming &t = outInfo.preferredTiming;
         t.pixelClockKhz = static_cast<uint32_t>(pixelClk10Khz) * 10U;
-        t.hActive       = static_cast<uint16_t>(dtd[2]) |
-                          (static_cast<uint16_t>((dtd[4] >> 4) & 0x0FU) << 8);
-        t.hBlank        = static_cast<uint16_t>(dtd[3]) |
-                          (static_cast<uint16_t>(dtd[4] & 0x0FU) << 8);
-        t.vActive       = static_cast<uint16_t>(dtd[5]) |
-                          (static_cast<uint16_t>((dtd[7] >> 4) & 0x0FU) << 8);
-        t.vBlank        = static_cast<uint16_t>(dtd[6]) |
-                          (static_cast<uint16_t>(dtd[7] & 0x0FU) << 8);
-        t.hSyncOffset   = static_cast<uint16_t>(dtd[8]) |
-                          (static_cast<uint16_t>((dtd[11] >> 6) & 0x03U) << 8);
-        t.hSyncWidth    = static_cast<uint16_t>(dtd[9]) |
-                          (static_cast<uint16_t>((dtd[11] >> 4) & 0x03U) << 8);
-        t.vSyncOffset   = static_cast<uint16_t>((dtd[10] >> 4) & 0x0FU) |
-                          (static_cast<uint16_t>((dtd[11] >> 2) & 0x03U) << 4);
-        t.vSyncWidth    = static_cast<uint16_t>(dtd[10] & 0x0FU) |
-                          (static_cast<uint16_t>(dtd[11] & 0x03U) << 4);
-        t.widthMm       = static_cast<uint16_t>(dtd[12]) |
-                          (static_cast<uint16_t>((dtd[14] >> 4) & 0x0FU) << 8);
-        t.heightMm      = static_cast<uint16_t>(dtd[13]) |
-                          (static_cast<uint16_t>(dtd[14] & 0x0FU) << 8);
+        t.hActive       = static_cast<uint16_t>(dtd[2] | (((dtd[4] >> 4) & 0x0FU) << 8));
+        t.hBlank        = static_cast<uint16_t>(dtd[3] | ((dtd[4] & 0x0FU) << 8));
+        t.vActive       = static_cast<uint16_t>(dtd[5] | (((dtd[7] >> 4) & 0x0FU) << 8));
+        t.vBlank        = static_cast<uint16_t>(dtd[6] | ((dtd[7] & 0x0FU) << 8));
+        t.hSyncOffset   = static_cast<uint16_t>(dtd[8] | (((dtd[11] >> 6) & 0x03U) << 8));
+        t.hSyncWidth    = static_cast<uint16_t>(dtd[9] | (((dtd[11] >> 4) & 0x03U) << 8));
+        t.vSyncOffset   = static_cast<uint16_t>(((dtd[10] >> 4) & 0x0FU) | (((dtd[11] >> 2) & 0x03U) << 4));
+        t.vSyncWidth    = static_cast<uint16_t>((dtd[10] & 0x0FU) | ((dtd[11] & 0x03U) << 4));
+        t.widthMm       = static_cast<uint16_t>(dtd[12] | (((dtd[14] >> 4) & 0x0FU) << 8));
+        t.heightMm      = static_cast<uint16_t>(dtd[13] | ((dtd[14] & 0x0FU) << 8));
         t.interlaced    = (dtd[17] & 0x80U) != 0;
         t.valid         = (t.pixelClockKhz > 0 &&
                            t.hActive > 0 && t.vActive > 0 &&

@@ -123,8 +123,13 @@ plutil -lint "${STAGE_DIR}/Contents/Info.plist"
 
 echo "[IntelXe Build] Validating Mach-O..."
 file "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer"
-otool -hv "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer" | grep -q "KEXT_BUNDLE" || {
-  echo "[IntelXe Build] ERROR: Output is not MH_KEXT_BUNDLE!" >&2
+otool -hv "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer"
+file "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer" | grep -q "Mach-O 64-bit kext bundle x86_64" || {
+  echo "[IntelXe Build] ERROR: Output is not Mach-O 64-bit kext bundle x86_64!" >&2
+  exit 1
+}
+otool -hv "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer" | grep -qE "KEXT_BUNDLE|KEXT" || {
+  echo "[IntelXe Build] ERROR: otool -hv did not confirm KEXT_BUNDLE!" >&2
   exit 1
 }
 if otool -L "${STAGE_DIR}/Contents/MacOS/IntelXeFramebuffer" | grep -E "/usr/lib|/System/Library"; then
