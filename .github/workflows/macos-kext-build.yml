@@ -153,7 +153,36 @@ jobs:
             python3 scripts/audit_macho_imports.py build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer
           } | tee build/kpi-audit.txt
 
-      - name: 7b. Controlled MH_NOUNDEFS linker experiment
+      - name: 7b. kmutil libraries KPI resolution audit (read-only)
+        if: success()
+        run: |
+          {
+            echo "Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Runner OS: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+            echo "uname: $(uname -a)"
+          } > build/kpi-audit-environment.txt
+
+          kmutil --help 2>&1 | head -n 5 > build/kmutil-version.txt || true
+          kmutil libraries -h 2>&1 > build/kmutil-libraries-help.txt || true
+
+          set +e
+          if grep -q -- "--xml" build/kmutil-libraries-help.txt; then
+            echo "Running: kmutil libraries -p build/IntelXeFramebuffer.kext --xml" > build/kpi-resolution.txt
+            kmutil libraries -p build/IntelXeFramebuffer.kext --xml > build/kpi-resolution.xml 2>> build/kpi-resolution.txt
+            RC=$?
+            echo "Exit code: ${RC}" >> build/kpi-resolution.txt
+            python3 scripts/parse_kmutil_libraries.py build/IntelXeFramebuffer.kext/Contents/Info.plist build/kpi-resolution.txt build build/kpi-resolution.xml
+          else
+            echo "Running: kmutil libraries -p build/IntelXeFramebuffer.kext (no --xml)" > build/kpi-resolution.txt
+            kmutil libraries -p build/IntelXeFramebuffer.kext >> build/kpi-resolution.txt 2>&1
+            RC=$?
+            echo "Exit code: ${RC}" >> build/kpi-resolution.txt
+            python3 scripts/parse_kmutil_libraries.py build/IntelXeFramebuffer.kext/Contents/Info.plist build/kpi-resolution.txt build
+          fi
+          set -e
+          cat build/kpi-resolution-summary.md
+
+      - name: 7c. Controlled MH_NOUNDEFS linker experiment
         if: success()
         run: |
           chmod +x scripts/run_ld_kext_experiment.sh
@@ -192,6 +221,13 @@ jobs:
             build/kmod-audit.txt
             build/bundle-validation.txt
             build/kpi-audit.txt
+            build/kmutil-version.txt
+            build/kmutil-libraries-help.txt
+            build/kpi-resolution.txt
+            build/kpi-resolution.xml
+            build/kpi-provider-map.json
+            build/kpi-resolution-summary.md
+            build/kpi-audit-environment.txt
             build/ld-experiment.txt
             build/environment-report.txt
             build/checksums.sha256
