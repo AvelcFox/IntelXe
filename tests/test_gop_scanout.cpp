@@ -139,6 +139,29 @@ static void testCompatibilityAndGgttScan() {
     // Exhausted GGTT fails
     assert(!IntelXeGopScanout::findFreeGgttRange(ggtt, 5000U, 0x2000U, 0x3000U, 0U, startEntry));
 
+    // Upper aperture (>= 0x8000) non-canonical DRAM-garbage PTEs (bits 63:46 != 0) are usable,
+    // while valid-looking PTEs (bits 63:46 == 0, bit 0 == 1) are never overwritten.
+    class UpperMockGgtt final : public IGgttBackend {
+    public:
+        uint64_t ptes[MockGopGgtt::kLen] {};
+        bool isWritable() const override { return true; }
+        bool writePte(uint32_t, uint64_t) override { return true; }
+        bool readPte(uint32_t entryIndex, uint64_t &outPte) const override {
+            if (entryIndex < 0x8000U || (entryIndex - 0x8000U) >= MockGopGgtt::kLen) {
+                return false;
+            }
+            outPte = ptes[entryIndex - 0x8000U];
+            return true;
+        }
+        bool flushTlb() override { return true; }
+    } upperGarbageGgtt;
+    for (size_t i = 0; i < MockGopGgtt::kLen; ++i) {
+        upperGarbageGgtt.ptes[i] = 0xE78E0426085566B9ULL; // random DRAM garbage (bits 63:46 != 0)
+    }
+    upperGarbageGgtt.ptes[0] = 0x000000007C800001ULL; // valid-looking entry at 0x8000 must be skipped
+    assert(IntelXeGopScanout::findFreeGgttRange(upperGarbageGgtt, 2025U, 0x8000U, 0x9000U, 0U, startEntry));
+    assert(startEntry == 0x8001U);
+
     printf("[PASS] 1. GOP pipeline compatibility & GGTT free range scan\n");
 }
 

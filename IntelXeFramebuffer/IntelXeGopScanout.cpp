@@ -75,8 +75,8 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
     uint32_t runStart = searchStartEntry;
     uint32_t runLen   = 0;
 
+    // Pass 1: strictly unmapped entries (bit 0 == 0)
     for (uint32_t entry = searchStartEntry; entry < searchEndEntry; ++entry) {
-        // Exclude GOP surface range [gopSurfEntry, gopSurfEntry + pageCount)
         if (entry >= gopSurfEntry && entry < (gopSurfEntry + pageCount)) {
             runLen   = 0;
             runStart = entry + 1U;
@@ -102,6 +102,41 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
         } else {
             runLen   = 0;
             runStart = entry + 1U;
+        }
+    }
+
+    // Pass 2: upper aperture (>= 128 MB, < 256 MB) uninitialized DRAM-garbage PTEs.
+    // Valid Tiger Lake GGTT PTEs have bits 63:46 == 0; uninitialized GSM DRAM has random bits 63:46 != 0.
+    const uint32_t upperStart = (searchStartEntry > 0x8000U) ? searchStartEntry : 0x8000U;
+    const uint32_t upperEnd   = (searchEndEntry < 0x10000U) ? searchEndEntry : 0x10000U;
+    if (upperEnd > upperStart && (upperEnd - upperStart) >= pageCount) {
+        runLen   = 0;
+        runStart = upperStart;
+        for (uint32_t entry = upperStart; entry < upperEnd; ++entry) {
+            if (entry >= gopSurfEntry && entry < (gopSurfEntry + pageCount)) {
+                runLen   = 0;
+                runStart = entry + 1U;
+                continue;
+            }
+            uint64_t pte = 0;
+            if (!ggttBackend.readPte(entry, pte)) {
+                runLen   = 0;
+                runStart = entry + 1U;
+                continue;
+            }
+            if (((pte & 1ULL) == 0ULL) || ((pte >> 46) != 0ULL)) {
+                if (runLen == 0) {
+                    runStart = entry;
+                }
+                ++runLen;
+                if (runLen == pageCount) {
+                    outStartEntry = runStart;
+                    return true;
+                }
+            } else {
+                runLen   = 0;
+                runStart = entry + 1U;
+            }
         }
     }
 
