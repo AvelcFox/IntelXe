@@ -183,6 +183,12 @@ bool IntelXePCI::start(IOService *provider) {
                 fGopScanoutActive = fGopScanout.activateDiagnosticScanout(
                     fMmio, fHwGgtt, fGopMemMgr, fGopSurfMgr);
                 const auto &res = fGopScanout.result();
+                if (!fGopScanoutActive && res.surfaceSwitched && !res.resourcesFreed) {
+                    XE_LOG("WARNING: GOP restore was not confirmed after failed activation; pinning scanout backing memory");
+                    fGopMemMgr.abandonAndPinAll();
+                    fGopSurfMgr.shutdown();
+                    fGopGgtt.reset();
+                }
                 setProperty("IntelXe-GopScanout-Active", fGopScanoutActive);
                 setProperty("IntelXe-GopScanout-GgttOffset", res.newGgttOffset, 64);
                 setProperty("IntelXe-GopScanout-PostCheck", res.postCheckOk);
@@ -374,7 +380,10 @@ void IntelXePCI::stop(IOService *provider) {
             fGopMemMgr.shutdown();
             fGopGgtt.reset();
         } else {
-            XE_LOG("WARNING: PLANE_SURF_A restore unconfirmed; keeping surface/GGTT pinned");
+            XE_LOG("WARNING: PLANE_SURF_A restore unconfirmed; pinning backing descriptors and abandoning GGTT bookkeeping");
+            fGopMemMgr.abandonAndPinAll();
+            fGopSurfMgr.shutdown();
+            fGopGgtt.reset();
         }
         fGopScanoutActive = false;
     }
