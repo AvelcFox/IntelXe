@@ -68,63 +68,113 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
     }
     memset(obj->cpuVirtAddr, 0, static_cast<size_t>(obj->sizeBytes));
 
-    for (uint32_t i = 0; i < kContextPages; ++i) {
-        const uint64_t phys = memMgr->getPagePhysAddr(memId, i);
-        uint64_t pte = 0;
-        if (phys == 0 ||
-            !IntelXeGGTT::encodePte(phys, GgttCachePolicy::Uncached, true, pte) ||
-            !ggttBackend->writePte(ggttBaseEntry + i, pte)) {
-            for (uint32_t j = 0; j < i; ++j) {
-                ggttBackend->writePte(ggttBaseEntry + j, 0ULL);
+    auto clearGgttRange = [&](uint32_t startEntry, uint32_t count) {
+        bool writesOk = true;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!ggttBackend->writePte(startEntry + i, 0ULL)) {
+                writesOk = false;
             }
-            ggttBackend->flushTlb();
+        }
+        const bool flushOk = ggttBackend->flushTlb();
+        return writesOk && flushOk;
+    };
+
+    // Refuse to overwrite any existing GGTT entry. The caller must choose a
+    // region reserved for this context; read failures are never treated as free.
+    for (uint32_t i = 0; i < kContextPages; ++i) {
+        uint64_t existingPte = 0;
+        if (!ggttBackend->readPte(ggttBaseEntry + i, existingPte) || existingPte != 0ULL) {
             memMgr->release(memId);
             fPpgtt.shutdown();
             return false;
         }
     }
 
-    // Optional Double Buffering: allocate second 8 MB Back Buffer in GGTT + PPGTT
+    for (uint32_t i = 0; i < kContextPages; ++i) {
+        const uint64_t phys = memMgr->getPagePhysAddr(memId, i);
+        uint64_t pte = 0;
+        if (phys == 0 ||
+            !IntelXeGGTT::encodePte(phys, GgttCachePolicy::Uncached, true, pte) ||
+            !ggttBackend->writePte(ggttBaseEntry + i, pte)) {
+            if (!clearGgttRange(ggttBaseEntry, kContextPages)) {
+                memMgr->abandonAndPinAll();
+            } else {
+                memMgr->release(memId);
+            }
+            fPpgtt.shutdown();
+            return false;
+        }
+    }
+
+    // Optional Double Buffering: allocate second framebuffer only when its
+    // complete GGTT range is readable and exactly unmapped.
     const uint32_t backEntry = (ggttBaseEntry + kContextPages + 15U) & ~15U;
+    uint32_t backMemId = 0;
+    bool backMapped = false;
     if ((backEntry + fbPageCount) <= 0x10000U) {
-        uint32_t backMemId = 0;
-        if (memMgr->allocate(static_cast<uint64_t>(fbPageCount) * kGgttPageSize, kGgttPageSize,
+        bool backRangeFree = true;
+        for (uint32_t i = 0; i < fbPageCount; ++i) {
+            uint64_t existingPte = 0;
+            if (!ggttBackend->readPte(backEntry + i, existingPte) || existingPte != 0ULL) {
+                backRangeFree = false;
+                break;
+            }
+        }
+
+        if (backRangeFree &&
+            memMgr->allocate(static_cast<uint64_t>(fbPageCount) * kGgttPageSize, kGgttPageSize,
                              MemoryUsage::Framebuffer,
                              MemFlags::CpuVisible | MemFlags::GpuVisible,
                              backMemId)) {
-            bool backMapped = true;
+            backMapped = true;
             for (uint32_t i = 0; i < fbPageCount; ++i) {
                 const uint64_t phys = memMgr->getPagePhysAddr(backMemId, i);
                 uint64_t pte = 0;
                 if (phys == 0 ||
                     !IntelXeGGTT::encodePte(phys, GgttCachePolicy::Uncached, true, pte) ||
                     !ggttBackend->writePte(backEntry + i, pte)) {
-                    for (uint32_t j = 0; j < i; ++j) {
-                        ggttBackend->writePte(backEntry + j, 0ULL);
-                    }
                     backMapped = false;
                     break;
                 }
             }
-            if (backMapped && fPpgtt.mapMemoryObject(kBackFbPpgttVa, *memMgr, backMemId, fbPageCount)) {
-                fBackMemId      = backMemId;
-                fBackGgttEntry  = backEntry;
-                fBackGgttOffset = backEntry << kGgttPageShift;
-                fDoubleBuffered = true;
-            } else {
-                if (backMapped) {
-                    for (uint32_t i = 0; i < fbPageCount; ++i) {
-                        ggttBackend->writePte(backEntry + i, 0ULL);
-                    }
+
+            if (backMapped) {
+                backMapped = fPpgtt.mapMemoryObject(kBackFbPpgttVa, *memMgr, backMemId, fbPageCount);
+            }
+            if (!backMapped) {
+                if (!clearGgttRange(backEntry, fbPageCount)) {
+                    memMgr->abandonAndPinAll();
+                    fPpgtt.shutdown();
+                    return false;
                 }
                 memMgr->release(backMemId);
+                backMemId = 0;
             }
         }
     }
 
     if (!ggttBackend->flushTlb()) {
-        shutdown();
+        bool cleanupOk = clearGgttRange(ggttBaseEntry, kContextPages);
+        if (backMemId != 0) {
+            cleanupOk = clearGgttRange(backEntry, fbPageCount) && cleanupOk;
+        }
+        if (!cleanupOk) {
+            memMgr->abandonAndPinAll();
+        } else {
+            if (backMemId != 0) {
+                memMgr->release(backMemId);
+            }
+            memMgr->release(memId);
+        }
+        fPpgtt.shutdown();
         return false;
+    }
+
+    if (backMemId != 0) {
+        fBackMemId      = backMemId;
+        fBackGgttEntry  = backEntry;
+        fBackGgttOffset = backEntry << kGgttPageShift;
+        fDoubleBuffered = true;
     }
 
     fMmio            = mmio;
