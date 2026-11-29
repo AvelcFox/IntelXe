@@ -66,7 +66,7 @@ public:
     /* 270 */ virtual uint64_t tmpTotalVRAM();
     /* 271 */ virtual uint64_t totalTextureMemory();
     /* 272 */ virtual bool isIdle();
-    /* 273 */ virtual void *getStampMemory(unsigned int *outSize) = 0;
+    /* 273 */ virtual IOMemoryDescriptor *getStampMemory(unsigned int *outSize) = 0;
     /* 274 */ virtual IOAccelEventMachine2 *createEventMachine();
     /* 275 */ virtual IOAccelEventMachine2 *newEventMachine() = 0;
     /* 276 */ virtual IOAccelClientSharedRO *newClientSharedRO();

@@ -167,7 +167,7 @@ bool IntelXeAccelerator::isIdle() {
     return true;
 }
 
-void *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
+IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
     if (!fStampDesc) {
         fStampDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096U, 0);
@@ -182,10 +182,10 @@ void *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
         }
     }
     if (outSize) {
-        *outSize = fStampAddr ? 4096U : 0U;
+        *outSize = fStampDesc ? 4096U : 0U;
     }
-    XE_ACCEL_LOG("getStampMemory() -> %p size=%u", fStampAddr, outSize ? *outSize : 0U);
-    return fStampAddr;
+    XE_ACCEL_LOG("getStampMemory() -> desc=%p addr=%p size=%u", fStampDesc, fStampAddr, outSize ? *outSize : 0U);
+    return fStampDesc;
 }
 
 IOAccelEventMachine2 *IntelXeAccelerator::newEventMachine() {
