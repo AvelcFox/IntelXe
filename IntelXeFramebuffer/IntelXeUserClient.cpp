@@ -58,8 +58,12 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             if ((arguments->structureInputSize % sizeof(IntelXe::XeBlitRect)) != 0) {
                 return kIOReturnBadArgument;
             }
-            const uint32_t count = static_cast<uint32_t>(
-                arguments->structureInputSize / sizeof(IntelXe::XeBlitRect));
+            const size_t rectCount =
+                arguments->structureInputSize / sizeof(IntelXe::XeBlitRect);
+            if (rectCount > IntelXe::IntelXeCommandSubmit::kMaxBatchRects) {
+                return kIOReturnBadArgument;
+            }
+            const uint32_t count = static_cast<uint32_t>(rectCount);
             const auto *rects = static_cast<const IntelXe::XeBlitRect *>(arguments->structureInput);
             const bool doFlip = (selector == kIntelXeSelectorSubmitAndFlip);
             return fProvider->submitUserBlitBatch(rects, count, doFlip) ? kIOReturnSuccess : kIOReturnError;
