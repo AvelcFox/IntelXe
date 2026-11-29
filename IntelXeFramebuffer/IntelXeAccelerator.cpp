@@ -27,6 +27,15 @@ IOReturn IntelXeMemoryMap::updateGPUPageTable() { return kIOReturnSuccess; }
 void IntelXeDisplayMachine::displayModeWillChange() {}
 void IntelXeDisplayMachine::displayModeDidChange() {}
 
+IOReturn IntelXe2DContext::blitCopy(IOAccelEvent *, IOAccelResource2 *, IOAccelResource2 *,
+                                    IOAccel2DBlitRectStruc *, uint32_t) {
+    return kIOReturnSuccess;
+}
+IOReturn IntelXe2DContext::blitFill(IOAccelEvent *, uint32_t, IOAccelResource2 *,
+                                    IOAccel2DBlitRectStruc *, uint32_t) {
+    return kIOReturnSuccess;
+}
+
 IOReturn IntelXeResource::rebuildPagingBuffer() { return kIOReturnSuccess; }
 IOReturn IntelXeResource::getLevelOffset(uint8_t, uint8_t, int *outOffset) {
     if (outOffset) { *outOffset = 0; }

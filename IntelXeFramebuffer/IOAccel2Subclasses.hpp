@@ -479,6 +479,8 @@ public:
     /* 357 */ virtual void removeSurface();
     /* 358 */ virtual bool allowsExclusiveMode() const;
     /* 359 */ virtual bool isTripleBuffered() const;
+    /* 360 */ virtual uint32_t contextModeBits() const;
+    /* 361 */ virtual IOReturn describeDriverAllocations(IOAccelAllocationInfo *info);
 
 private:
     uint8_t _ioAccelContext2Reserved[4264U - sizeof(IOAccelSubmitter2)];
@@ -486,8 +488,10 @@ private:
 
 static_assert(sizeof(IOAccelContext2) == 4264U, "IOAccelContext2 size must match macOS 15 (0x10A8)");
 
+struct IOAccel2DBlitRectStruc;
+
 class IOAccel2DContext2 : public IOAccelContext2 {
-    OSDeclareDefaultStructors(IOAccel2DContext2)
+    OSDeclareAbstractStructors(IOAccel2DContext2)
 
 public:
     IOExternalMethod *getTargetAndMethodForIndex(IOService **targetP, UInt32 index) override;
@@ -495,6 +499,17 @@ public:
     void contextStop() override;
     uint32_t getSurfaceReqBits() const override;
     bool allowsExclusiveMode() const override;
+
+    /* 362 */ virtual IOReturn blitCopy(IOAccelEvent *ev, IOAccelResource2 *dst, IOAccelResource2 *src,
+                                        IOAccel2DBlitRectStruc *rects, uint32_t count) = 0;
+    /* 363 */ virtual IOReturn blitFill(IOAccelEvent *ev, uint32_t color, IOAccelResource2 *dst,
+                                        IOAccel2DBlitRectStruc *rects, uint32_t count) = 0;
+    /* 364 */ virtual void _RESERVEDIOAccel2DContext0();
+    /* 365 */ virtual void _RESERVEDIOAccel2DContext1();
+    /* 366 */ virtual void _RESERVEDIOAccel2DContext2();
+    /* 367 */ virtual void _RESERVEDIOAccel2DContext3();
+    /* 368 */ virtual void _RESERVEDIOAccel2DContext4();
+    /* 369 */ virtual void _RESERVEDIOAccel2DContext5();
 
 private:
     uint8_t _ioAccel2DContext2Reserved[4352U - sizeof(IOAccelContext2)];

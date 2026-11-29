@@ -55,6 +55,12 @@ public:
 
 class IntelXe2DContext : public IOAccel2DContext2 {
     OSDeclareDefaultStructors(IntelXe2DContext)
+
+public:
+    IOReturn blitCopy(IOAccelEvent *ev, IOAccelResource2 *dst, IOAccelResource2 *src,
+                      IOAccel2DBlitRectStruc *rects, uint32_t count) override;
+    IOReturn blitFill(IOAccelEvent *ev, uint32_t color, IOAccelResource2 *dst,
+                      IOAccel2DBlitRectStruc *rects, uint32_t count) override;
 };
 
 class IntelXeAccelerator : public IOGraphicsAccelerator2 {
