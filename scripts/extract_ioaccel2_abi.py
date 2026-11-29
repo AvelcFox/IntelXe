@@ -14,12 +14,12 @@ LC_SYMTAB = 0x02
 LC_FILESET_ENTRY = 0x80000035
 
 TARGETS = [
-    ("IOAccelEventMachine2",   "IGAccelEventMachine"),
-    ("IOAccelDisplayMachine2", "IGAccelDisplayMachine"),
-    ("IOAccelTask",            "IGAccelTask"),
-    ("IOAccelSysMemory",       "IGAccelSysMemory"),
-    ("IOAccelResource2",       "IGAccelResource"),
-    ("IOAccelContext2",        "IGAccel2DContext"),
+    ("IOAccelEventMachineFast2", "IGAccelEventMachine"),
+    ("IOAccelMemoryMap",         "IGAccelMemoryMap"),
+    ("IOAccel2DContext2",        "IGAccel2DContext"),
+    ("IOAccelDisplayMachine",    "IGAccelDisplayMachine"),
+    ("IOAccelDisplayMachine2",   "IGAccelDisplayMachine"),
+    ("IOAccelDisplayPipe2",      "IGAccelDisplayPipe"),
 ]
 
 
