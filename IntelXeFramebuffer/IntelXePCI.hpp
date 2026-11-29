@@ -24,6 +24,10 @@ public:
     const IntelXe::DisplayEngineSnapshot &displaySnapshot() const { return fDeSnap; }
     const IntelXe::DisplayHardwareSnapshot &hardwareSnapshot() const { return fHwSnap; }
     bool isGopScanoutActive() const { return fGopScanoutActive; }
+    uint64_t bar2PhysAddr() const { return fBar2.physAddr; }
+    uint64_t gopScanoutGgttOffset() const {
+        return fGopScanoutActive ? fGopScanout.result().newGgttOffset : IntelXe::kInvalidGgttOffset;
+    }
     const IntelXe::SurfaceDesc *gopScanoutSurface() const {
         return fGopScanoutActive ? fGopSurfMgr.getSurface(fGopScanout.activeSurfaceId()) : nullptr;
     }

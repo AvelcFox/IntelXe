@@ -153,23 +153,18 @@ void IntelXeGopScanout::rollbackPtes(IGgttBackend &ggttBackend, uint32_t startEn
 }
 
 bool IntelXeGopScanout::mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t startEntry,
-                                         uint64_t cpuPhysBase, uint32_t pageCount) {
-    if (!ggttBackend.isWritable() || cpuPhysBase == 0 || pageCount == 0) {
-        return false;
-    }
-    if (!IntelXeGGTT::isValidPhysAddr(cpuPhysBase)) {
-        return false;
-    }
-    const uint64_t span = static_cast<uint64_t>(pageCount - 1U) * kGgttPageSize;
-    if (cpuPhysBase > kTglMaxPhysAddr - span) {
+                                         const IntelXeMemoryManager &memMgr, uint32_t memObjId,
+                                         uint32_t pageCount) {
+    if (!ggttBackend.isWritable() || pageCount == 0) {
         return false;
     }
 
     // Write PTEs (Uncached PAT=0, Valid=1)
     for (uint32_t i = 0; i < pageCount; ++i) {
-        const uint64_t pagePhys = cpuPhysBase + (static_cast<uint64_t>(i) << kGgttPageShift);
+        const uint64_t pagePhys = memMgr.getPagePhysAddr(memObjId, i);
         uint64_t expectedPte = 0;
-        if (!IntelXeGGTT::encodePte(pagePhys, GgttCachePolicy::Uncached, true, expectedPte) ||
+        if (pagePhys == 0 || !IntelXeGGTT::isValidPhysAddr(pagePhys) ||
+            !IntelXeGGTT::encodePte(pagePhys, GgttCachePolicy::Uncached, true, expectedPte) ||
             !ggttBackend.writePte(startEntry + i, expectedPte)) {
             rollbackPtes(ggttBackend, startEntry, i);
             return false;
@@ -183,7 +178,7 @@ bool IntelXeGopScanout::mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t sta
 
     // Read back and verify EVERY PTE (PA, PAT, Valid bit, Reserved bits)
     for (uint32_t i = 0; i < pageCount; ++i) {
-        const uint64_t pagePhys = cpuPhysBase + (static_cast<uint64_t>(i) << kGgttPageShift);
+        const uint64_t pagePhys = memMgr.getPagePhysAddr(memObjId, i);
         uint64_t expectedPte = 0;
         IntelXeGGTT::encodePte(pagePhys, GgttCachePolicy::Uncached, true, expectedPte);
 
@@ -327,7 +322,7 @@ bool IntelXeGopScanout::activateDiagnosticScanout(IMmioAccessor &mmio,
     fResult.newGgttOffset  = newGgttOffset;
 
     // 4. Write GGTT PTEs and verify every single PTE via readback
-    if (!mapAndVerifyPtes(ggttBackend, startEntry, surf->cpuPhysAddr, pageCount)) {
+    if (!mapAndVerifyPtes(ggttBackend, startEntry, memMgr, surf->memoryObjectId, pageCount)) {
         surfMgr.destroySurface(fSurfaceId);
         fSurfaceId            = 0;
         fResult.failureReason = "ggtt_pte_map_or_verify_failed";

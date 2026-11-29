@@ -134,6 +134,14 @@ bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, Mem
         static_cast<mach_vm_size_t>(alignedSize),
         0);
     if (!desc) {
+        // Fallback to non-contiguous pages when contiguous RAM is fragmented (e.g. live kmutil load)
+        desc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task,
+            options & ~static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+            static_cast<mach_vm_size_t>(alignedSize),
+            0);
+    }
+    if (!desc) {
         XE_MM_LOG("IOBufferMemoryDescriptor allocation failed (%llu bytes)",
                   static_cast<unsigned long long>(alignedSize));
         return false;
@@ -145,7 +153,7 @@ bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, Mem
 
     IOByteCount segLen = 0;
     const IOPhysicalAddress segPhys = desc->getPhysicalSegment(0, &segLen);
-    if (segPhys == 0 || segLen < alignedSize || !IntelXeGGTT::isValidPhysAddr(static_cast<uint64_t>(segPhys))) {
+    if (segPhys == 0 || segLen < kGgttPageSize || !IntelXeGGTT::isValidPhysAddr(static_cast<uint64_t>(segPhys))) {
         desc->complete();
         desc->release();
         return false;
@@ -290,6 +298,35 @@ const IntelXeMemoryManager::Slot *IntelXeMemoryManager::findSlotConst(uint32_t i
         }
     }
     return nullptr;
+}
+
+uint64_t IntelXeMemoryManager::getPagePhysAddr(uint32_t id, uint32_t pageIndex) const {
+    if (!fInitialized) {
+        return 0;
+    }
+    const Slot *slot = findSlotConst(id);
+    if (!slot || !slot->obj.allocated) {
+        return 0;
+    }
+    const uint64_t byteOffset = static_cast<uint64_t>(pageIndex) << kGgttPageShift;
+    if (byteOffset + kGgttPageSize > slot->obj.sizeBytes) {
+        return 0;
+    }
+#ifdef KERNEL
+    if (!slot->descriptor) {
+        return 0;
+    }
+    IOByteCount segLen = 0;
+    const IOPhysicalAddress segPhys =
+        slot->descriptor->getPhysicalSegment(static_cast<IOByteCount>(byteOffset), &segLen);
+    if (segPhys == 0 || segLen < kGgttPageSize ||
+        !IntelXeGGTT::isValidPhysAddr(static_cast<uint64_t>(segPhys))) {
+        return 0;
+    }
+    return static_cast<uint64_t>(segPhys);
+#else
+    return slot->obj.cpuPhysAddr + byteOffset;
+#endif
 }
 
 } // namespace IntelXe

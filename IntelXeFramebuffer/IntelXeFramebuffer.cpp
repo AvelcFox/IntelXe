@@ -172,11 +172,20 @@ IODeviceMemory *IntelXeFramebuffer::getApertureRange(IOPixelAperture aperture) {
     }
     if (fUseGopScanoutBacking && fProvider) {
         const IntelXe::SurfaceDesc *gopSurf = fProvider->gopScanoutSurface();
-        if (!gopSurf || gopSurf->cpuPhysAddr == 0 || gopSurf->layout.surfaceSizeBytes == 0) {
+        const uint64_t bar2Phys   = fProvider->bar2PhysAddr();
+        const uint64_t ggttOffset = fProvider->gopScanoutGgttOffset();
+        if (!gopSurf || gopSurf->layout.surfaceSizeBytes == 0) {
+            return nullptr;
+        }
+        const IOPhysicalAddress apPhys =
+            (bar2Phys != 0 && ggttOffset != IntelXe::kInvalidGgttOffset)
+                ? static_cast<IOPhysicalAddress>(bar2Phys + ggttOffset)
+                : static_cast<IOPhysicalAddress>(gopSurf->cpuPhysAddr);
+        if (apPhys == 0) {
             return nullptr;
         }
         return IODeviceMemory::withRange(
-            static_cast<IOPhysicalAddress>(gopSurf->cpuPhysAddr),
+            apPhys,
             static_cast<IOPhysicalLength>(gopSurf->layout.surfaceSizeBytes));
     }
     return fSoftBackend.memory().createApertureDeviceMemory();
