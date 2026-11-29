@@ -98,7 +98,29 @@ def main():
     if ga2_va:
         pure_tgt = struct.unpack_from("<Q", data, vm_to_file(ga2_va) + 273 * 8)[0] & 0x3FFFFFFF
 
-    for base_cls, icl_cls in TARGETS:
+    # Dump disassembly bytes of IntelAccelerator::populateAccelConfig(IOAccelConfig *)
+    pop_sym = "__ZN16IntelAccelerator19populateAccelConfigEP13IOAccelConfig"
+    pop_va = sym_to_addr.get(pop_sym)
+    if pop_va:
+        pop_foff = vm_to_file(pop_va)
+        print(f"\n=== {pop_sym} va=0x{pop_va:x} fileoff=0x{pop_foff:x} ===")
+        raw = data[pop_foff : pop_foff + 160]
+        print("HEX:", raw.hex())
+        # Also run objdump / llvm-objdump via subprocess on raw bytes if available
+        import subprocess, tempfile
+        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tf:
+            tf.write(raw)
+            tmp_path = tf.name
+        try:
+            out = subprocess.check_output(
+                ["objdump", "-D", "-b", "binary", "-m", "i386:x86-64", tmp_path],
+                stderr=subprocess.STDOUT, text=True
+            )
+            print(out)
+        except Exception as ex:
+            print("objdump note:", ex)
+
+    for base_cls, icl_cls in TARGETS[:1]:
         bm = mangle_cls(base_cls)
         im = mangle_cls(icl_cls)
         vtv_va = sym_to_addr.get(f"__ZTV{bm}")
