@@ -39,6 +39,26 @@ bool IntelXeMemoryManager::initialize(uint64_t budgetBytes, IntelXeGGTT *ggtt) {
     return true;
 }
 
+void IntelXeMemoryManager::abandonAndPinAll() {
+    // If PLANE_SURF_A may still reference one of these allocations, releasing its
+    // IOBufferMemoryDescriptor could return live scanout pages to the VM allocator.
+    // Drop our handles without complete()/release(): this intentionally leaks the
+    // prepared descriptors so the physical pages remain pinned until reboot.
+    for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
+#ifdef KERNEL
+        fSlots[i].descriptor = nullptr;
+#endif
+        fSlots[i].obj = {};
+    }
+    fGgtt = nullptr;
+    fBudgetBytes = 0;
+    fAllocatedBytes = 0;
+    fActiveCount = 0;
+    fNextId = 1;
+    fInitialized = false;
+    fSimulateAllocFailure = false;
+}
+
 void IntelXeMemoryManager::shutdown() {
     for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
         if (fSlots[i].obj.allocated) {
