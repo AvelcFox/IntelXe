@@ -38,6 +38,7 @@ add_library(IntelXeFramebufferObj OBJECT
     IntelXeFramebuffer/IntelXeDisplayEngine.cpp
     IntelXeFramebuffer/IntelXeDisplayBackend.cpp
     IntelXeFramebuffer/IntelXeFramebuffer.cpp
+    IntelXeFramebuffer/IntelXeAccelerator.cpp
 )
 
 target_include_directories(IntelXeFramebufferObj PRIVATE

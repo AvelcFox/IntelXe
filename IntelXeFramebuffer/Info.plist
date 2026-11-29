@@ -33,6 +33,21 @@
             <key>IOProviderClass</key>
             <string>IOPCIDevice</string>
         </dict>
+        <key>IntelXeAccelerator</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.intelxe.IntelXeFramebuffer</string>
+            <key>IOClass</key>
+            <string>IntelXeAccelerator</string>
+            <key>IOMatchCategory</key>
+            <string>IOAccelerator</string>
+            <key>IOPCIPrimaryMatch</key>
+            <string>0x9a788086</string>
+            <key>IOProbeScore</key>
+            <integer>1000</integer>
+            <key>IOProviderClass</key>
+            <string>IOPCIDevice</string>
+        </dict>
     </dict>
     <key>OSBundleLibraries</key>
     <dict>
@@ -46,6 +61,8 @@
         <string>2.9</string>
         <key>com.apple.iokit.IOGraphicsFamily</key>
         <string>2.0</string>
+        <key>com.apple.iokit.IOAcceleratorFamily2</key>
+        <string>2.0.0</string>
     </dict>
 </dict>
 </plist>

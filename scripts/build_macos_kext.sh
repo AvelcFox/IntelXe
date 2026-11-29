@@ -88,6 +88,7 @@ CPP_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayEngine.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayBackend.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeFramebuffer.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeAccelerator.cpp"
 )
 
 rm -rf "${OBJ_DIR}" "${STAGE_DIR}" "${OUT_KEXT}"
