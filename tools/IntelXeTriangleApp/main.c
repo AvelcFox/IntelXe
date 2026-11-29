@@ -18,7 +18,8 @@ typedef struct {
 enum {
     kIntelXeSelectorSubmitBlitBatch = 0,
     kIntelXeSelectorGetInfo         = 1,
-    kIntelXeSelectorSetDisplayMode  = 2
+    kIntelXeSelectorSetDisplayMode  = 2,
+    kIntelXeSelectorSubmitAndFlip   = 3
 };
 
 static volatile sig_atomic_t gRunning = 1;
@@ -100,9 +101,11 @@ int main(int argc, char **argv) {
     uint64_t showGpu = 1;
     IOConnectCallScalarMethod(conn, kIntelXeSelectorSetDisplayMode, &showGpu, 1, NULL, NULL);
 
-    // Clear full 1920x1080 screen to deep midnight blue via BCS0 GPU Blitter
+    // Clear BOTH front and back 1920x1080 buffers to deep midnight blue via BCS0 + flip
     XeBlitRect clearFull = {0, 0, 1920, 1080, 0x000C1220U};
-    IOConnectCallStructMethod(conn, kIntelXeSelectorSubmitBlitBatch,
+    IOConnectCallStructMethod(conn, kIntelXeSelectorSubmitAndFlip,
+                              &clearFull, sizeof(clearFull), NULL, NULL);
+    IOConnectCallStructMethod(conn, kIntelXeSelectorSubmitAndFlip,
                               &clearFull, sizeof(clearFull), NULL, NULL);
 
     XeBlitRect batch[500];
@@ -194,15 +197,14 @@ int main(int argc, char **argv) {
             }
         }
 
-        kr = IOConnectCallStructMethod(conn, kIntelXeSelectorSubmitBlitBatch,
+        kr = IOConnectCallStructMethod(conn, kIntelXeSelectorSubmitAndFlip,
                                        batch, n * sizeof(XeBlitRect), NULL, NULL);
         if (kr != KERN_SUCCESS) {
-            fprintf(stderr, "[IntelXeTriangleApp] Submit failed at frame %d: 0x%x\n", frame, kr);
+            fprintf(stderr, "[IntelXeTriangleApp] SubmitAndFlip failed at frame %d: 0x%x\n", frame, kr);
             break;
         }
 
         ++frame;
-        usleep(16000); // ~60 FPS pacing
     }
 
     printf("[IntelXeTriangleApp] Rendered %d GPU frames!\n", frame);

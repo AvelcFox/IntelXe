@@ -43,7 +43,7 @@ public:
     IntelXe::IntelXeHardwareGgttBackend &hwGgtt() { return fHwGgtt; }
     IntelXe::IntelXeMemoryManager &gopMemMgr() { return fGopMemMgr; }
 
-    bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count);
+    bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit = false);
     bool setScanoutVisible(bool showGpuSurface);
     uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
 

@@ -50,7 +50,8 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
     }
 
     switch (selector) {
-        case kIntelXeSelectorSubmitBlitBatch: {
+        case kIntelXeSelectorSubmitBlitBatch:
+        case kIntelXeSelectorSubmitAndFlip: {
             if (!arguments->structureInput || arguments->structureInputSize == 0) {
                 return kIOReturnBadArgument;
             }
@@ -60,7 +61,8 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             const uint32_t count = static_cast<uint32_t>(
                 arguments->structureInputSize / sizeof(IntelXe::XeBlitRect));
             const auto *rects = static_cast<const IntelXe::XeBlitRect *>(arguments->structureInput);
-            return fProvider->submitUserBlitBatch(rects, count) ? kIOReturnSuccess : kIOReturnError;
+            const bool doFlip = (selector == kIntelXeSelectorSubmitAndFlip);
+            return fProvider->submitUserBlitBatch(rects, count, doFlip) ? kIOReturnSuccess : kIOReturnError;
         }
 
         case kIntelXeSelectorGetInfo: {

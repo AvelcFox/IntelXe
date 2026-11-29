@@ -5,9 +5,10 @@
 class IntelXePCI;
 
 enum IntelXeUserClientSelector : uint32_t {
-    kIntelXeSelectorSubmitBlitBatch = 0, // structIn: XeBlitRect[N] (N <= 500)
+    kIntelXeSelectorSubmitBlitBatch = 0, // structIn: XeBlitRect[N] (render to current buffer)
     kIntelXeSelectorGetInfo         = 1, // scalarOut: [width, height, stride, ggttOffset, submits]
-    kIntelXeSelectorSetDisplayMode  = 2  // scalarIn[0]: 1 = IntelXe GPU surface, 0 = restore GOP desktop
+    kIntelXeSelectorSetDisplayMode  = 2, // scalarIn[0]: 1 = IntelXe GPU surface, 0 = restore GOP desktop
+    kIntelXeSelectorSubmitAndFlip   = 3  // structIn: XeBlitRect[N] (render to Back Buffer + VSync Page Flip)
 };
 
 class IntelXeUserClient : public IOUserClient {

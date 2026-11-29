@@ -181,8 +181,15 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kForcewakeAckGtGen9:
         case Regs::kGen12MirrorFuse3:
         case Regs::kGen6GtCoreStatus:
+        case Regs::kRcs0RingTail:
+        case Regs::kRcs0RingHead:
+        case Regs::kRcs0RingStart:
+        case Regs::kRcs0RingCtl:
+        case Regs::kRcs0RingActhd:
         case Regs::kRcs0RingHwsPga:
         case Regs::kRcs0RingMiMode:
+        case Regs::kRcs0ExeclistStatusLo:
+        case Regs::kRcs0ExeclistStatusHi:
         case Regs::kRcs0RingModeGen7:
         case Regs::kRcs0RingTimestamp:
         case Regs::kBcs0RingTail:
@@ -244,6 +251,12 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         case Regs::kBcs0ExeclistSq0Lo:
         case Regs::kBcs0ExeclistSq0Hi:
         case Regs::kBcs0ExeclistCtrl:
+        // Stage H.5: RCS0 3D Engine Execlists Submission
+        case Regs::kRcs0RingHwsPga:
+        case Regs::kRcs0RingModeGen7:
+        case Regs::kRcs0ExeclistSq0Lo:
+        case Regs::kRcs0ExeclistSq0Hi:
+        case Regs::kRcs0ExeclistCtrl:
             return true;
         default:
             return false;

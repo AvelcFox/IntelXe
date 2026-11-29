@@ -151,10 +151,20 @@ constexpr uint32_t kGen12MirrorFuse3        = 0x009118; // GEN12_MIRROR_FUSE3 (D
 constexpr uint32_t kGen6GtCoreStatus        = 0x138060; // GEN6_GT_CORE_STATUS
 
 // RCS0 (Render Command Streamer, base 0x02000)
+constexpr uint32_t kRcs0RingTail            = 0x02030;
+constexpr uint32_t kRcs0RingHead            = 0x02034;
+constexpr uint32_t kRcs0RingStart           = 0x02038;
+constexpr uint32_t kRcs0RingCtl             = 0x0203C;
+constexpr uint32_t kRcs0RingActhd           = 0x02074;
 constexpr uint32_t kRcs0RingHwsPga          = 0x02080;
 constexpr uint32_t kRcs0RingMiMode          = 0x0209C;
+constexpr uint32_t kRcs0ExeclistStatusLo    = 0x02234;
+constexpr uint32_t kRcs0ExeclistStatusHi    = 0x02238;
 constexpr uint32_t kRcs0RingModeGen7        = 0x0229C;
 constexpr uint32_t kRcs0RingTimestamp       = 0x02358;
+constexpr uint32_t kRcs0ExeclistSq0Lo       = 0x02510;
+constexpr uint32_t kRcs0ExeclistSq0Hi       = 0x02514;
+constexpr uint32_t kRcs0ExeclistCtrl        = 0x02550;
 
 // BCS0 (Blitter Command Streamer, base 0x22000)
 constexpr uint32_t kBcs0RingTail            = 0x22030;

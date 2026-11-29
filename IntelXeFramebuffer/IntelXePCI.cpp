@@ -229,16 +229,32 @@ bool IntelXePCI::start(IOService *provider) {
                     const uint32_t fbStride   = gopSurf ? gopSurf->layout.strideBytes : 7680U;
                     const uint32_t fbMemObjId = gopSurf ? gopSurf->memoryObjectId : 0U;
                     const uint32_t fbPages    = fGopScanout.result().ggttPageCount;
+                    const uint32_t frontOff   = static_cast<uint32_t>(fGopScanout.result().newGgttOffset);
                     IntelXe::BcsSubmitResult cmdRes {};
                     bool cmdOk = false;
                     if (fBcsCtx.initialize(&fMmio, &fHwGgtt, &fGopMemMgr, cmdBaseEntry,
-                                           fbMemObjId, fbPages, fbStride)) {
+                                           frontOff, fbMemObjId, fbPages, fbStride)) {
                         const IntelXe::XeBlitRect initRect {760U, 440U, 1160U, 640U, 0x00FF8000U};
-                        cmdOk = fBcsCtx.submitBlitBatch(&initRect, 1U, &cmdRes);
+                        cmdOk = fBcsCtx.submitBlitBatch(&initRect, 1U, false, &cmdRes);
+
+                        // Stage H.5: 3D Render Engine (RCS0) Execlists LRCA smoke test
+                        IntelXe::RcsSubmitResult rcsRes {};
+                        const bool rcsOk = fBcsCtx.runRcsSmokeTest(rcsRes);
+                        setProperty("IntelXe-Rcs-FenceOk", rcsOk);
+                        setProperty("IntelXe-Rcs-Submitted", rcsRes.submitted);
+                        setProperty("IntelXe-Rcs-HeadAdvanced", rcsRes.headAdvanced);
+                        setProperty("IntelXe-Rcs-HeadAfter", static_cast<uint64_t>(rcsRes.headAfter), 64);
+                        setProperty("IntelXe-Rcs-RingModeAfter", static_cast<uint64_t>(rcsRes.ringModeAfter), 64);
+                        setProperty("IntelXe-Rcs-Scratch0", static_cast<uint64_t>(rcsRes.scratch0), 64);
+                        setProperty("IntelXe-Rcs-Scratch1", static_cast<uint64_t>(rcsRes.scratch1), 64);
+                        if (rcsRes.failureReason) {
+                            setProperty("IntelXe-Rcs-Failure", rcsRes.failureReason);
+                        }
                     } else {
                         cmdRes.failureReason = "ctx_init_failed";
                     }
                     setProperty("IntelXe-Cmd-FenceOk", cmdOk);
+                    setProperty("IntelXe-Cmd-DoubleBuffered", fBcsCtx.isDoubleBuffered());
                     setProperty("IntelXe-Cmd-PpgttMapped", cmdRes.ppgttMapped);
                     setProperty("IntelXe-Cmd-Submitted", cmdRes.submitted);
                     setProperty("IntelXe-Cmd-HeadAdvanced", cmdRes.headAdvanced);
@@ -314,19 +330,22 @@ void IntelXePCI::publishFramebufferChild() {
 }
 #endif
 
-bool IntelXePCI::submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count) {
+bool IntelXePCI::submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit) {
     if (!fBcsCtx.isInitialized()) {
         return false;
     }
-    return fBcsCtx.submitBlitBatch(rects, count, nullptr);
+    return fBcsCtx.submitBlitBatch(rects, count, flipAfterSubmit, nullptr);
 }
 
 bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {
     if (!fGopScanoutActive || !fMmio.isWritable()) {
         return false;
     }
+    const uint32_t activeOff = fBcsCtx.isInitialized()
+        ? fBcsCtx.activeScanoutGgttOffset()
+        : static_cast<uint32_t>(fGopScanout.result().newGgttOffset);
     const uint32_t target = showGpuSurface
-        ? (static_cast<uint32_t>(fGopScanout.result().newGgttOffset) & IntelXe::Regs::kPlaneSurfAddrMask)
+        ? (activeOff & IntelXe::Regs::kPlaneSurfAddrMask)
         : fGopScanout.savedState().planeSurfA;
     return fMmio.write32(IntelXe::Regs::kPlaneSurfA, target);
 }

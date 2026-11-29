@@ -28,6 +28,7 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
                                       IGgttBackend *ggttBackend,
                                       IntelXeMemoryManager *memMgr,
                                       uint32_t ggttBaseEntry,
+                                      uint32_t frontGgttOffset,
                                       uint32_t fbMemObjId,
                                       uint32_t fbPageCount,
                                       uint32_t fbStrideBytes) {
@@ -82,54 +83,113 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
             return false;
         }
     }
-    if (!ggttBackend->flushTlb()) {
-        for (uint32_t i = 0; i < kContextPages; ++i) {
-            ggttBackend->writePte(ggttBaseEntry + i, 0ULL);
+
+    // Optional Double Buffering: allocate second 8 MB Back Buffer in GGTT + PPGTT
+    const uint32_t backEntry = (ggttBaseEntry + kContextPages + 15U) & ~15U;
+    if ((backEntry + fbPageCount) <= 0x10000U) {
+        uint32_t backMemId = 0;
+        if (memMgr->allocate(static_cast<uint64_t>(fbPageCount) * kGgttPageSize, kGgttPageSize,
+                             MemoryUsage::Framebuffer,
+                             MemFlags::CpuVisible | MemFlags::GpuVisible,
+                             backMemId)) {
+            bool backMapped = true;
+            for (uint32_t i = 0; i < fbPageCount; ++i) {
+                const uint64_t phys = memMgr->getPagePhysAddr(backMemId, i);
+                uint64_t pte = 0;
+                if (phys == 0 ||
+                    !IntelXeGGTT::encodePte(phys, GgttCachePolicy::Uncached, true, pte) ||
+                    !ggttBackend->writePte(backEntry + i, pte)) {
+                    for (uint32_t j = 0; j < i; ++j) {
+                        ggttBackend->writePte(backEntry + j, 0ULL);
+                    }
+                    backMapped = false;
+                    break;
+                }
+            }
+            if (backMapped && fPpgtt.mapMemoryObject(kBackFbPpgttVa, *memMgr, backMemId, fbPageCount)) {
+                fBackMemId      = backMemId;
+                fBackGgttEntry  = backEntry;
+                fBackGgttOffset = backEntry << kGgttPageShift;
+                fDoubleBuffered = true;
+            } else {
+                if (backMapped) {
+                    for (uint32_t i = 0; i < fbPageCount; ++i) {
+                        ggttBackend->writePte(backEntry + i, 0ULL);
+                    }
+                }
+                memMgr->release(backMemId);
+            }
         }
-        memMgr->release(memId);
-        fPpgtt.shutdown();
+    }
+
+    if (!ggttBackend->flushTlb()) {
+        shutdown();
         return false;
     }
 
-    fMmio          = mmio;
-    fGgtt          = ggttBackend;
-    fMemMgr        = memMgr;
-    fMemId         = memId;
-    fGgttBaseEntry = ggttBaseEntry;
-    fFbMemObjId    = fbMemObjId;
-    fFbStrideBytes = fbStrideBytes;
-    fSubmitSeq     = 0;
-    fInitialized   = true;
+    fMmio            = mmio;
+    fGgtt            = ggttBackend;
+    fMemMgr          = memMgr;
+    fMemId           = memId;
+    fGgttBaseEntry   = ggttBaseEntry;
+    fFrontGgttOffset = frontGgttOffset;
+    fFbMemObjId      = fbMemObjId;
+    fFbPageCount     = fbPageCount;
+    fFbStrideBytes   = fbStrideBytes;
+    fSubmitSeq       = 0;
+    fShowingBack     = false;
+    fInitialized     = true;
     return true;
 }
 
 void IntelXeCommandSubmit::shutdown() {
-    if (fInitialized && fGgtt && fGgtt->isWritable() && fGgttBaseEntry != 0) {
-        for (uint32_t i = 0; i < kContextPages; ++i) {
-            fGgtt->writePte(fGgttBaseEntry + i, 0ULL);
+    if (fGgtt && fGgtt->isWritable()) {
+        if (fDoubleBuffered && fBackGgttEntry != 0) {
+            for (uint32_t i = 0; i < fFbPageCount; ++i) {
+                fGgtt->writePte(fBackGgttEntry + i, 0ULL);
+            }
+        }
+        if (fInitialized && fGgttBaseEntry != 0) {
+            for (uint32_t i = 0; i < kContextPages; ++i) {
+                fGgtt->writePte(fGgttBaseEntry + i, 0ULL);
+            }
         }
         fGgtt->flushTlb();
     }
-    if (fMemMgr && fMemMgr->isInitialized() && fMemId != 0) {
-        fMemMgr->release(fMemId);
+    if (fMemMgr && fMemMgr->isInitialized()) {
+        if (fBackMemId != 0) {
+            fMemMgr->release(fBackMemId);
+        }
+        if (fMemId != 0) {
+            fMemMgr->release(fMemId);
+        }
     }
     fPpgtt.shutdown();
-    fMmio          = nullptr;
-    fGgtt          = nullptr;
-    fMemMgr        = nullptr;
-    fMemId         = 0;
-    fGgttBaseEntry = 0;
-    fFbMemObjId    = 0;
-    fFbStrideBytes = 0;
-    fSubmitSeq     = 0;
-    fInitialized   = false;
+    fMmio            = nullptr;
+    fGgtt            = nullptr;
+    fMemMgr          = nullptr;
+    fMemId           = 0;
+    fGgttBaseEntry   = 0;
+    fFrontGgttOffset = 0;
+    fBackMemId       = 0;
+    fBackGgttEntry   = 0;
+    fBackGgttOffset  = 0;
+    fFbMemObjId      = 0;
+    fFbPageCount     = 0;
+    fFbStrideBytes   = 0;
+    fSubmitSeq       = 0;
+    fDoubleBuffered  = false;
+    fShowingBack     = false;
+    fInitialized     = false;
 }
 
 bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
                                            uint32_t count,
+                                           bool flipAfterSubmit,
                                            BcsSubmitResult *outResult) {
     BcsSubmitResult localRes {};
-    localRes.ppgttMapped = fInitialized;
+    localRes.ppgttMapped    = fInitialized;
+    localRes.doubleBuffered = fDoubleBuffered;
 
     if (!fInitialized || !fMmio || !fMemMgr || !fMmio->isWritable()) {
         localRes.failureReason = "ctx_not_initialized";
@@ -149,12 +209,11 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
         return false;
     }
 
-    // Layout inside fMemId (8 pages = 32 KB):
-    //   Page 0      : Global HWSP
-    //   Pages 1..4  : Ring Buffer (16 KB = 4096 DWORDS)
-    //   Page 5      : Scratch / Fence page
-    //   Page 6      : LRCA Page 0 (PPHWSP)
-    //   Page 7      : LRCA Page 1 (Register State Context)
+    // Choose render target: when flipping with Double Buffering, draw into the offscreen buffer!
+    const bool drawToBack = (flipAfterSubmit && fDoubleBuffered) ? (!fShowingBack) : fShowingBack;
+    const uint64_t targetPpgttVa    = drawToBack ? kBackFbPpgttVa : kFbPpgttVa;
+    const uint32_t targetGgttOffset = drawToBack ? fBackGgttOffset : fFrontGgttOffset;
+
     const uint32_t hwspGgtt    = (fGgttBaseEntry + 0U) << kGgttPageShift;
     const uint32_t ringGgtt    = (fGgttBaseEntry + 1U) << kGgttPageShift;
     const uint32_t scratchGgtt = (fGgttBaseEntry + 5U) << kGgttPageShift;
@@ -181,17 +240,17 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     ring[idx++] = 0U;
     ring[idx++] = fence0;
 
-    // 2. Hardware 2D Blits: XY_COLOR_BLT via 48-bit PPGTT
+    // 2. Hardware 2D Blits: XY_COLOR_BLT via 48-bit PPGTT into target buffer
     const uint32_t br13 = 0x03F00000U | (fFbStrideBytes & 0xFFFFU);
-    const uint32_t fbLo = static_cast<uint32_t>(kFbPpgttVa & 0xFFFFFFFFULL);
-    const uint32_t fbHi = static_cast<uint32_t>(kFbPpgttVa >> 32);
+    const uint32_t fbLo = static_cast<uint32_t>(targetPpgttVa & 0xFFFFFFFFULL);
+    const uint32_t fbHi = static_cast<uint32_t>(targetPpgttVa >> 32);
 
     for (uint32_t r = 0; r < count; ++r) {
         const XeBlitRect &rc = rects[r];
         if (rc.x2 <= rc.x1 || rc.y2 <= rc.y1 || rc.x2 > 1920U || rc.y2 > 1080U) {
             continue;
         }
-        ring[idx++] = 0x54300005U; // XY_COLOR_BLT, 32bpp RGBA, 7 DWORDS (len = 5)
+        ring[idx++] = 0x54300005U;
         ring[idx++] = br13;
         ring[idx++] = (static_cast<uint32_t>(rc.y1) << 16) | static_cast<uint32_t>(rc.x1);
         ring[idx++] = (static_cast<uint32_t>(rc.y2) << 16) | static_cast<uint32_t>(rc.x2);
@@ -201,10 +260,10 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     }
 
     if ((idx & 1U) != 0U) {
-        ring[idx++] = 0x00000000U; // MI_NOOP for 8-byte alignment
+        ring[idx++] = 0x00000000U;
     }
 
-    // 3. MI_FLUSH_DW -> scratch[2] (QWORD aligned +8, Global GTT bit 2)
+    // 3. MI_FLUSH_DW -> scratch[2]
     ring[idx++] = 0x13004002U;
     ring[idx++] = (scratchGgtt + 8U) | (1U << 2);
     ring[idx++] = 0U;
@@ -216,16 +275,16 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     const uint32_t tailBytes = idx * 4U;
     localRes.tailWritten = tailBytes;
 
-    // 4. Populate Gen12 BCS0 Register State Context (16 KB ring: (4-1)<<12 | 1 = 0x3001)
+    // 4. Populate Gen12 BCS0 Register State Context
     memset(lrcState, 0, 256U);
     uint32_t c = 0;
     lrcState[c++] = 0x00000000U;
-    lrcState[c++] = 0x1100101BU; // MI_LRI (14 pairs)
-    lrcState[c++] = 0x22244U; lrcState[c++] = 0x00090009U; // CTX_CONTEXT_CONTROL
-    lrcState[c++] = 0x22034U; lrcState[c++] = 0x00000000U; // RING_HEAD = 0
-    lrcState[c++] = 0x22030U; lrcState[c++] = tailBytes;   // RING_TAIL
-    lrcState[c++] = 0x22038U; lrcState[c++] = ringGgtt;    // RING_BUFFER_START
-    lrcState[c++] = 0x2203CU; lrcState[c++] = ((kRingPages - 1U) << 12) | 0x00000001U; // 16 KB ring, Enable
+    lrcState[c++] = 0x1100101BU;
+    lrcState[c++] = 0x22244U; lrcState[c++] = 0x00090009U;
+    lrcState[c++] = 0x22034U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x22030U; lrcState[c++] = tailBytes;
+    lrcState[c++] = 0x22038U; lrcState[c++] = ringGgtt;
+    lrcState[c++] = 0x2203CU; lrcState[c++] = ((kRingPages - 1U) << 12) | 0x00000001U;
     lrcState[c++] = 0x22168U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x22140U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x22110U; lrcState[c++] = 0x00000010U;
@@ -239,7 +298,7 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x00000000U;
 
-    lrcState[c++] = 0x11001013U; // MI_LRI (10 pairs)
+    lrcState[c++] = 0x11001013U;
     lrcState[c++] = 0x223A8U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x2228CU; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x22288U; lrcState[c++] = 0x00000000U;
@@ -250,11 +309,10 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     lrcState[c++] = 0x22274U; lrcState[c++] = static_cast<uint32_t>(pml4Phys >> 32);
     lrcState[c++] = 0x22270U; lrcState[c++] = static_cast<uint32_t>(pml4Phys & 0xFFFFFFFFULL);
     lrcState[c++] = 0x22094U; lrcState[c++] = 0x00000000U;
-    lrcState[c++] = 0x05000000U; // MI_BATCH_BUFFER_END
+    lrcState[c++] = 0x05000000U;
 
     fMemMgr->flushCpuCache(fMemId);
 
-    // 5. Acquire GT Forcewake and submit to BCS0 via ELSQ0 + EL_CR
     if (!IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9)) {
         localRes.failureReason = "forcewake_gt_failed";
         if (outResult) { *outResult = localRes; }
@@ -299,6 +357,24 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
 
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
+    // Hardware VSync Page Flip: switch PLANE_SURF_A and wait for PLANE_SURFLIVE_A on VBlank
+    if (localRes.fenceOk && flipAfterSubmit && fDoubleBuffered) {
+        const uint32_t flipReg = targetGgttOffset & Regs::kPlaneSurfAddrMask;
+        if (fMmio->write32(Regs::kPlaneSurfA, flipReg)) {
+            for (uint32_t p = 0; p < 125U; ++p) { // up to ~25 ms (1.5 frames at 60 Hz)
+                uint32_t live = 0;
+                if (fMmio->read32(Regs::kPlaneSurfLiveA, live) &&
+                    ((live & Regs::kPlaneSurfAddrMask) == flipReg)) {
+                    break;
+                }
+#ifdef KERNEL
+                IODelay(200);
+#endif
+            }
+            fShowingBack = drawToBack;
+        }
+    }
+
     if (!localRes.fenceOk) {
         localRes.failureReason = localRes.headAdvanced ? "head_ok_fence_mismatch" : "execlist_timeout";
     }
@@ -308,41 +384,139 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     return localRes.fenceOk;
 }
 
-bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
-                                           IGgttBackend &ggttBackend,
-                                           IntelXeMemoryManager &memMgr,
-                                           uint32_t ggttBaseEntry,
-                                           uint32_t fbMemObjId,
-                                           uint32_t fbPageCount,
-                                           uint32_t fbStrideBytes,
-                                           BcsSubmitResult &outResult) {
+bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     outResult = {};
-    IntelXeCommandSubmit ctx {};
-    if (!ctx.initialize(&mmio, &ggttBackend, &memMgr, ggttBaseEntry,
-                        fbMemObjId, fbPageCount, fbStrideBytes)) {
-        outResult.failureReason = "ctx_init_failed";
+    if (!fInitialized || !fMmio || !fMemMgr || !fMmio->isWritable()) {
+        outResult.failureReason = "ctx_not_initialized";
+        return false;
+    }
+    const GpuMemoryObject *obj = fMemMgr->getObject(fMemId);
+    if (!obj || !obj->cpuVirtAddr) {
+        outResult.failureReason = "ctx_no_va";
         return false;
     }
 
-    const XeBlitRect rect {760U, 440U, 1160U, 640U, 0x00FF8000U};
-    const bool ok = ctx.submitBlitBatch(&rect, 1U, &outResult);
+    const uint32_t hwspGgtt    = (fGgttBaseEntry + 0U) << kGgttPageShift;
+    const uint32_t ringGgtt    = (fGgttBaseEntry + 1U) << kGgttPageShift;
+    const uint32_t scratchGgtt = (fGgttBaseEntry + 5U) << kGgttPageShift;
+    const uint32_t lrcaGgtt    = (fGgttBaseEntry + 6U) << kGgttPageShift;
+    const uint64_t pml4Phys    = fPpgtt.pml4PhysAddr();
 
-    if (fbMemObjId != 0 && fbStrideBytes >= 4000U) {
-        const GpuMemoryObject *fbObj = memMgr.getObject(fbMemObjId);
-        if (fbObj && fbObj->cpuVirtAddr) {
-            const uint64_t pixOff = 540ULL * static_cast<uint64_t>(fbStrideBytes) + 960ULL * 4ULL;
-            if (pixOff + 4ULL <= fbObj->sizeBytes) {
-                const volatile uint32_t *pixPtr =
-                    reinterpret_cast<const volatile uint32_t *>(
-                        static_cast<const uint8_t *>(fbObj->cpuVirtAddr) + pixOff);
-                invalidateCacheLine(pixPtr);
-                outResult.centerPixel = *pixPtr;
-            }
-        }
+    uint8_t *baseVa = static_cast<uint8_t *>(obj->cpuVirtAddr);
+    uint32_t *ring     = reinterpret_cast<uint32_t *>(baseVa + 1U * kGgttPageSize);
+    volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(baseVa + 5U * kGgttPageSize);
+    uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 7U * kGgttPageSize);
+
+    scratch[0] = 0U;
+    scratch[2] = 0U;
+
+    uint32_t idx = 0;
+    // 1. MI_STORE_DATA_IMM -> scratch[0] = 0x3D3D0001
+    ring[idx++] = 0x10400002U;
+    ring[idx++] = scratchGgtt;
+    ring[idx++] = 0U;
+    ring[idx++] = kRcsMagic0;
+
+    // 2. Gen12 PIPE_CONTROL (6 DWORDS, len=4): CS Stall (bit 20) + Post-Sync Write Imm (bit 14) + GGTT (bit 2)
+    ring[idx++] = 0x7A000004U;
+    ring[idx++] = 0x00104004U;
+    ring[idx++] = scratchGgtt + 8U;
+    ring[idx++] = 0U;
+    ring[idx++] = kRcsMagic1;
+    ring[idx++] = 0U;
+
+    if ((idx & 1U) != 0U) {
+        ring[idx++] = 0x00000000U;
+    }
+    const uint32_t tailBytes = idx * 4U;
+    outResult.tailWritten = tailBytes;
+
+    // Populate Gen12 RCS0 Register State Context (base 0x02000)
+    memset(lrcState, 0, 256U);
+    uint32_t c = 0;
+    lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x1100101BU; // MI_LRI (14 pairs)
+    lrcState[c++] = 0x02244U; lrcState[c++] = 0x00090009U; // CTX_CONTEXT_CONTROL
+    lrcState[c++] = 0x02034U; lrcState[c++] = 0x00000000U; // RING_HEAD
+    lrcState[c++] = 0x02030U; lrcState[c++] = tailBytes;   // RING_TAIL
+    lrcState[c++] = 0x02038U; lrcState[c++] = ringGgtt;    // RING_BUFFER_START
+    lrcState[c++] = 0x0203CU; lrcState[c++] = ((kRingPages - 1U) << 12) | 0x00000001U;
+    lrcState[c++] = 0x02168U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02140U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02110U; lrcState[c++] = 0x00000010U;
+    lrcState[c++] = 0x0211CU; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02114U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02118U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x021C0U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x021C4U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x021C8U; lrcState[c++] = 0x00000000U;
+
+    lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x00000000U;
+
+    lrcState[c++] = 0x11001013U; // MI_LRI (10 pairs)
+    lrcState[c++] = 0x023A8U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x0228CU; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02288U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02284U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02280U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x0227CU; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02278U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02274U; lrcState[c++] = static_cast<uint32_t>(pml4Phys >> 32);
+    lrcState[c++] = 0x02270U; lrcState[c++] = static_cast<uint32_t>(pml4Phys & 0xFFFFFFFFULL);
+    lrcState[c++] = 0x02094U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x05000000U;
+
+    fMemMgr->flushCpuCache(fMemId);
+
+    const bool fwGt = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+    const bool fwRn = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+    if (!fwGt || !fwRn) {
+        if (fwRn) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9); }
+        if (fwGt) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9); }
+        outResult.failureReason = "forcewake_render_failed";
+        return false;
     }
 
-    ctx.shutdown();
-    return ok;
+    (void)fMmio->write32(Regs::kRcs0RingHwsPga, hwspGgtt);
+    (void)fMmio->write32(Regs::kRcs0RingModeGen7, Regs::kRingModeRunListSet);
+
+    const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
+    const uint32_t descHi = 0x00000002U; // Context ID 2 for RCS0
+
+    const bool wLo = fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
+    const bool wHi = fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
+    const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
+    outResult.submitted = (wLo && wHi && wCr);
+
+    for (uint32_t i = 0; i < kPollTries; ++i) {
+        invalidateCacheLine(scratch);
+        const uint32_t s0 = scratch[0];
+        const uint32_t s2 = scratch[2];
+        outResult.scratch0 = s0;
+        outResult.scratch1 = s2;
+        if (s0 == kRcsMagic0 && s2 == kRcsMagic1) {
+            outResult.fenceOk = true;
+            break;
+        }
+#ifdef KERNEL
+        IODelay(100);
+#endif
+    }
+
+    (void)fMmio->read32(Regs::kRcs0RingHead, outResult.headAfter);
+    (void)fMmio->read32(Regs::kRcs0RingModeGen7, outResult.ringModeAfter);
+    (void)fMmio->read32(Regs::kRcs0ExeclistStatusLo, outResult.execlistStatLo);
+    (void)fMmio->read32(Regs::kRcs0ExeclistStatusHi, outResult.execlistStatHi);
+    outResult.headAdvanced = ((outResult.headAfter & 0x001FFFFCU) == tailBytes);
+
+    (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+    (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+
+    if (!outResult.fenceOk) {
+        outResult.failureReason = outResult.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
+    }
+    return outResult.fenceOk;
 }
 
 } // namespace IntelXe
