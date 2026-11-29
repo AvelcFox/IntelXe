@@ -70,8 +70,9 @@ private:
     IntelXe::IntelXeMemoryManager     fMemMgr {};
     IntelXe::IntelXeSurfaceManager    fSurfMgr {};
     uint32_t                          fActiveSurfaceId   = 0;
-    bool                              fControllerEnabled = false;
-    bool                              fStopped           = false;
+    bool                              fControllerEnabled     = false;
+    bool                              fStopped               = false;
+    bool                              fUseGopScanoutBacking  = false;
     uint8_t                           fEdidBlock0[IntelXe::kEdidBlockSize] {};
     bool                              fHasEdid = false;
     UInt32                            fPowerState = 1;

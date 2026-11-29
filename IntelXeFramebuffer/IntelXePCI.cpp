@@ -153,9 +153,6 @@ bool IntelXePCI::start(IOService *provider) {
     setProperty("IntelXe-BAR2-Size", fBar2.size, 64);
 
     registerService();
-#ifndef INTELXE_DIAG_ONLY
-    publishFramebufferChild();
-#endif
 
     // Opt-in First Hardware Scanout using active UEFI GOP pipeline (-intelxe_hw_scanout=1 or -intelxe_hw_scanout)
     int hwScanoutOptIn = 0;
@@ -205,6 +202,10 @@ bool IntelXePCI::start(IOService *provider) {
     } else {
         setProperty("IntelXe-GopScanout-Active", false);
     }
+
+#ifndef INTELXE_DIAG_ONLY
+    publishFramebufferChild();
+#endif
 
     XE_LOG("AUX transport: Disabled");
     XE_LOG("start() completed successfully (diagnostics ready)");

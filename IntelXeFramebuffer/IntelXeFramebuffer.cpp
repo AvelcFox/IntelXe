@@ -144,19 +144,40 @@ IOReturn IntelXeFramebuffer::enableController(void) {
     const bool hasOptInArg =
         PE_parse_boot_argn(IntelXe::kBootArgHwScanout, &hwScanoutOptIn, sizeof(hwScanoutOptIn));
     setProperty("IntelXeFB-HwScanoutOptIn", hasOptInArg && hwScanoutOptIn == 1);
-    setProperty("IntelXeFB-Backend", "SoftwareBuffer");
+
+    const IntelXe::SurfaceDesc *gopSurf =
+        fProvider->isGopScanoutActive() ? fProvider->gopScanoutSurface() : nullptr;
+    if (gopSurf && gopSurf->cpuPhysAddr != 0 && gopSurf->layout.surfaceSizeBytes > 0) {
+        fUseGopScanoutBacking = true;
+        setProperty("IntelXeFB-Backend", "GopScanoutGGTT");
+        setProperty("IntelXeFB-GopPhys", gopSurf->cpuPhysAddr, 64);
+        setProperty("IntelXeFB-BytesPerRow", gopSurf->layout.strideBytes, 32);
+    } else {
+        fUseGopScanoutBacking = false;
+        setProperty("IntelXeFB-Backend", "SoftwareBuffer");
+        setProperty("IntelXeFB-BytesPerRow", fSoftBackend.memory().layout().bytesPerRow, 32);
+    }
     setProperty("IntelXeFB-Width", active->width, 32);
     setProperty("IntelXeFB-Height", active->height, 32);
-    setProperty("IntelXeFB-BytesPerRow", fSoftBackend.memory().layout().bytesPerRow, 32);
 
     fControllerEnabled = true;
-    XE_FB_LOG("enableController() ready: %ux%u (SoftwareBuffer)", active->width, active->height);
+    XE_FB_LOG("enableController() ready: %ux%u (%s)", active->width, active->height,
+              fUseGopScanoutBacking ? "GopScanoutGGTT" : "SoftwareBuffer");
     return kIOReturnSuccess;
 }
 
 IODeviceMemory *IntelXeFramebuffer::getApertureRange(IOPixelAperture aperture) {
     if (aperture != kIOFBSystemAperture || !fControllerEnabled) {
         return nullptr;
+    }
+    if (fUseGopScanoutBacking && fProvider) {
+        const IntelXe::SurfaceDesc *gopSurf = fProvider->gopScanoutSurface();
+        if (!gopSurf || gopSurf->cpuPhysAddr == 0 || gopSurf->layout.surfaceSizeBytes == 0) {
+            return nullptr;
+        }
+        return IODeviceMemory::withRange(
+            static_cast<IOPhysicalAddress>(gopSurf->cpuPhysAddr),
+            static_cast<IOPhysicalLength>(gopSurf->layout.surfaceSizeBytes));
     }
     return fSoftBackend.memory().createApertureDeviceMemory();
 }

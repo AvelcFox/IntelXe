@@ -23,6 +23,10 @@ public:
 
     const IntelXe::DisplayEngineSnapshot &displaySnapshot() const { return fDeSnap; }
     const IntelXe::DisplayHardwareSnapshot &hardwareSnapshot() const { return fHwSnap; }
+    bool isGopScanoutActive() const { return fGopScanoutActive; }
+    const IntelXe::SurfaceDesc *gopScanoutSurface() const {
+        return fGopScanoutActive ? fGopSurfMgr.getSurface(fGopScanout.activeSurfaceId()) : nullptr;
+    }
 
 private:
     IOPCIDevice *fPciDevice = nullptr;
