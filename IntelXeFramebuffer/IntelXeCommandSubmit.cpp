@@ -250,6 +250,7 @@ void IntelXeCommandSubmit::shutdown() {
     fSubmitSeq       = 0;
     fDoubleBuffered  = false;
     fShowingBack     = false;
+    fGpuMayBeActive  = false;
     fInitialized     = false;
 }
 
