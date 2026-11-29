@@ -135,7 +135,8 @@ bool IntelXeAccelerator::start(IOService *provider) {
     setProperty("IntelXeAccel-Stage", "I.6-MetalReady");
     setProperty("MetalPluginName", "IntelXeMTLDriver");
     setProperty("MetalPluginClassName", "IntelXeMTLDevice");
-    XE_ACCEL_LOG("start() succeeded (MetalPluginName=IntelXeMTLDriver)");
+    registerService();
+    XE_ACCEL_LOG("start() succeeded and registerService() called (MetalPluginName=IntelXeMTLDriver)");
     return true;
 }
 
