@@ -228,24 +228,47 @@ bool IntelXeGopScanout::activateDiagnosticScanout(IMmioAccessor &mmio,
     uint32_t startEntry      = 0;
 
     ggttBackend.readPte(0x2000U, fResult.ggttSample2000);
+    ggttBackend.readPte(0x4000U, fResult.ggttSample4000);
+    ggttBackend.readPte(0x8000U, fResult.ggttSample8000);
+    ggttBackend.readPte(0xC000U, fResult.ggttSampleC000);
+    ggttBackend.readPte(0xF000U, fResult.ggttSampleF000);
     ggttBackend.readPte(0x10000U, fResult.ggttSample10000);
 
     if (!findFreeGgttRange(ggttBackend, pageCount, searchStartEntry, searchEndEntry,
                            gopEntry, startEntry)) {
         uint32_t curRun = 0;
-        for (uint32_t e = searchStartEntry; e < searchEndEntry; ++e) {
+        uint32_t sameRun = 0;
+        uint64_t prevPte = 0;
+        bool hasPrev = false;
+        const uint32_t diagEnd = (searchEndEntry > 0x10000U) ? 0x10000U : searchEndEntry;
+        for (uint32_t e = searchStartEntry; e < diagEnd; ++e) {
             uint64_t pte = 0;
             if (!ggttBackend.readPte(e, pte)) {
                 ++fResult.ggttReadErrors;
                 curRun = 0;
-            } else if ((pte & 1ULL) == 0ULL &&
-                       !(e >= gopEntry && e < (gopEntry + pageCount))) {
-                ++curRun;
-                if (curRun > fResult.ggttInvalidRunMax) {
-                    fResult.ggttInvalidRunMax = curRun;
-                }
+                sameRun = 0;
+                hasPrev = false;
             } else {
-                curRun = 0;
+                if ((pte & 1ULL) == 0ULL &&
+                    !(e >= gopEntry && e < (gopEntry + pageCount))) {
+                    ++curRun;
+                    if (curRun > fResult.ggttInvalidRunMax) {
+                        fResult.ggttInvalidRunMax = curRun;
+                    }
+                } else {
+                    curRun = 0;
+                }
+                if (hasPrev && pte == prevPte) {
+                    ++sameRun;
+                } else {
+                    prevPte = pte;
+                    hasPrev = true;
+                    sameRun = 1;
+                }
+                if (sameRun > fResult.ggttSameRunMax) {
+                    fResult.ggttSameRunMax = sameRun;
+                    fResult.ggttSameRunPte = pte;
+                }
             }
         }
         surfMgr.destroySurface(fSurfaceId);

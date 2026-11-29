@@ -33,7 +33,13 @@ struct GopScanoutResult {
     uint32_t    ggttInvalidRunMax = 0;
     uint32_t    ggttReadErrors   = 0;
     uint64_t    ggttSample2000   = 0;
+    uint64_t    ggttSample4000   = 0;
+    uint64_t    ggttSample8000   = 0;
+    uint64_t    ggttSampleC000   = 0;
+    uint64_t    ggttSampleF000   = 0;
     uint64_t    ggttSample10000  = 0;
+    uint32_t    ggttSameRunMax   = 0;
+    uint64_t    ggttSameRunPte   = 0;
     const char *failureReason    = nullptr;
 };
 

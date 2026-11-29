@@ -180,8 +180,14 @@ bool IntelXePCI::start(IOService *provider) {
                 setProperty("IntelXe-GopScanout-GgttOffset", res.newGgttOffset, 64);
                 setProperty("IntelXe-GopScanout-PostCheck", res.postCheckOk);
                 setProperty("IntelXe-GGTT-Sample2000", res.ggttSample2000, 64);
+                setProperty("IntelXe-GGTT-Sample4000", res.ggttSample4000, 64);
+                setProperty("IntelXe-GGTT-Sample8000", res.ggttSample8000, 64);
+                setProperty("IntelXe-GGTT-SampleC000", res.ggttSampleC000, 64);
+                setProperty("IntelXe-GGTT-SampleF000", res.ggttSampleF000, 64);
                 setProperty("IntelXe-GGTT-Sample10000", res.ggttSample10000, 64);
                 setProperty("IntelXe-GGTT-InvalidRunMax", res.ggttInvalidRunMax, 32);
+                setProperty("IntelXe-GGTT-SameRunMax", res.ggttSameRunMax, 32);
+                setProperty("IntelXe-GGTT-SameRunPte", res.ggttSameRunPte, 64);
                 setProperty("IntelXe-GGTT-ReadErrors", res.ggttReadErrors, 32);
                 if (res.failureReason) {
                     setProperty("IntelXe-GopScanout-Failure", res.failureReason);
