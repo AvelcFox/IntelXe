@@ -771,15 +771,22 @@ IOReturn IntelXeFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
     }
 
     uint32_t pos = 0;
+    // Promote before negation: -INT32_MIN is undefined in signed 32-bit arithmetic.
+    const uint32_t absX = (x < 0)
+                              ? static_cast<uint32_t>(-static_cast<int64_t>(x))
+                              : static_cast<uint32_t>(x);
+    const uint32_t absY = (y < 0)
+                              ? static_cast<uint32_t>(-static_cast<int64_t>(y))
+                              : static_cast<uint32_t>(y);
     if (x < 0) {
-        pos |= IntelXe::Regs::kCurPosSignBit | (static_cast<uint32_t>(-x) & 0x0FFFU);
+        pos |= IntelXe::Regs::kCurPosSignBit | (absX & 0x0FFFU);
     } else {
-        pos |= (static_cast<uint32_t>(x) & 0x0FFFU);
+        pos |= (absX & 0x0FFFU);
     }
     if (y < 0) {
-        pos |= (IntelXe::Regs::kCurPosSignBit << 16) | ((static_cast<uint32_t>(-y) & 0x0FFFU) << 16);
+        pos |= (IntelXe::Regs::kCurPosSignBit << 16) | ((absY & 0x0FFFU) << 16);
     } else {
-        pos |= ((static_cast<uint32_t>(y) & 0x0FFFU) << 16);
+        pos |= ((absY & 0x0FFFU) << 16);
     }
 
     fProvider->mmio().write32(IntelXe::Regs::kCurPosA, pos);
