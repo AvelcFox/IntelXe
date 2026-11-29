@@ -142,9 +142,11 @@
 @implementation IntelXeMTLBlitCommandEncoder
 
 - (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
-    if (buffer.contents && range.location + range.length <= buffer.length) {
-        memset((uint8_t *)buffer.contents + range.location, value, range.length);
+    if (!buffer || !buffer.contents || range.location > buffer.length ||
+        range.length > (buffer.length - range.location)) {
+        return;
     }
+    memset((uint8_t *)buffer.contents + range.location, value, range.length);
 }
 
 - (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
@@ -152,11 +154,17 @@
               toBuffer:(id<MTLBuffer>)destinationBuffer
      destinationOffset:(NSUInteger)destinationOffset
                   size:(NSUInteger)size {
-    if (sourceBuffer.contents && destinationBuffer.contents) {
-        memcpy((uint8_t *)destinationBuffer.contents + destinationOffset,
-               (const uint8_t *)sourceBuffer.contents + sourceOffset,
-               size);
+    if (!sourceBuffer || !destinationBuffer ||
+        !sourceBuffer.contents || !destinationBuffer.contents ||
+        sourceOffset > sourceBuffer.length ||
+        size > (sourceBuffer.length - sourceOffset) ||
+        destinationOffset > destinationBuffer.length ||
+        size > (destinationBuffer.length - destinationOffset)) {
+        return;
     }
+    memmove((uint8_t *)destinationBuffer.contents + destinationOffset,
+            (const uint8_t *)sourceBuffer.contents + sourceOffset,
+            size);
 }
 
 - (void)endEncoding {
