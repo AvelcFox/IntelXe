@@ -1,6 +1,10 @@
 #include "IntelXeGopScanout.hpp"
 #include "IntelXeRegisters.hpp"
 
+#ifdef KERNEL
+#include <IOKit/IOLib.h>
+#endif
+
 namespace IntelXe {
 
 bool IntelXeGopScanout::verifyGopPipelineCompatible(const IMmioAccessor &mmio,
@@ -306,11 +310,20 @@ bool IntelXeGopScanout::restoreAndCleanup(IMmioAccessor &mmio, IGgttBackend &ggt
 
         bool confirmed = false;
         for (uint32_t i = 0; i < kMaxRestorePollTries; ++i) {
-            uint32_t rb = 0;
-            if (mmio.read32(Regs::kPlaneSurfA, rb) && rb == fSaved.planeSurfA) {
+            uint32_t rbSurf = 0;
+            uint32_t rbLive = 0;
+            const bool surfOk = mmio.read32(Regs::kPlaneSurfA, rbSurf) && (rbSurf == fSaved.planeSurfA);
+            const bool liveOk = mmio.read32(Regs::kPlaneSurfLiveA, rbLive)
+                                    ? ((rbLive & Regs::kPlaneSurfAddrMask) ==
+                                       (fSaved.planeSurfA & Regs::kPlaneSurfAddrMask))
+                                    : true;
+            if (surfOk && liveOk) {
                 confirmed = true;
                 break;
             }
+#ifdef KERNEL
+            IOSleep(1);
+#endif
         }
         if (!confirmed) {
             // Do NOT free GGTT or memory if restoration is unconfirmed!

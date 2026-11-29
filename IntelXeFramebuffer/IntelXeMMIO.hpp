@@ -83,6 +83,7 @@ private:
     IOMemoryMap *fBar0RwMap      = nullptr;
     uintptr_t    fMmioRwBase     = 0;
     uint64_t     fMappedLength   = 0;
+    uint64_t     fRwMappedLength = 0;
     uint64_t     fMmioLimit      = 0;
     bool         fMappedWritable = false;
     bool         fWritesEnabled  = false;

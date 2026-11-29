@@ -51,6 +51,7 @@ constexpr uint32_t kPlaneStrideMask         = 0x7FFU;
 
 constexpr uint32_t kPlaneSizeA              = 0x70190; // PLANE_SIZE_A: (height-1)<<16 | (width-1)
 constexpr uint32_t kPlaneSurfA              = 0x7019C; // PLANE_SURF_A: GGTT base bits [31:12]
+constexpr uint32_t kPlaneSurfLiveA          = 0x701AC; // PLANE_SURFLIVE_A: live scanning GGTT base
 constexpr uint32_t kPlaneSurfAddrMask       = 0xFFFFF000U;
 
 // --- DDI-A & DP AUX (eDP) ---

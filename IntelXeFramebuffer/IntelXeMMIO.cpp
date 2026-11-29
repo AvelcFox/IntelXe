@@ -103,6 +103,7 @@ bool IntelXeMMIO::enableWritableBar0(IOPCIDevice *pciDevice) {
     }
     fBar0RwMap      = rwMap;
     fMmioRwBase     = static_cast<uintptr_t>(vaddr);
+    fRwMappedLength = static_cast<uint64_t>(len);
     fMappedWritable = true;
     XE_MMIO_LOG("Opt-in RW BAR0 mapping enabled: vaddr=0x%llx",
                 static_cast<unsigned long long>(fMmioRwBase));
@@ -115,6 +116,7 @@ void IntelXeMMIO::unmap() {
         fBar0RwMap = nullptr;
     }
     fMmioRwBase     = 0;
+    fRwMappedLength = 0;
     fMappedWritable = false;
     if (fBar0Map) {
         fBar0Map->release();
@@ -133,6 +135,7 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kPlaneStrideA:
         case Regs::kPlaneSizeA:
         case Regs::kPlaneSurfA:
+        case Regs::kPlaneSurfLiveA:
         case Regs::kDdiBufCtlA:
         // Stage 2.4.1 Read-Only Power & AUX Prerequisites
         case Regs::kPwrWellCtlBios:
@@ -189,6 +192,7 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         case Regs::kPlaneSizeA:
         case Regs::kPlaneCtlA:
         case Regs::kPlaneSurfA:
+        case Regs::kPlaneSurfLiveA:
         case Regs::kDdiBufCtlA:
             return true;
         default:
@@ -262,7 +266,7 @@ bool IntelXeMMIO::writeGgttPte64(uint32_t entryIndex, uint64_t pteValue) {
         return false;
     }
     const uint64_t ggttByteOffset = IntelXe::kGgttOffset + static_cast<uint64_t>(entryIndex) * 8ULL;
-    if (ggttByteOffset + sizeof(uint64_t) > fMappedLength ||
+    if (ggttByteOffset + sizeof(uint64_t) > fRwMappedLength ||
         ggttByteOffset + sizeof(uint64_t) > (IntelXe::kGgttOffset + IntelXe::kGgttSize)) {
         return false;
     }
@@ -279,7 +283,7 @@ bool IntelXeMMIO::readGgttPte64(uint32_t entryIndex, uint64_t &outPte) const {
         return false;
     }
     const uint64_t ggttByteOffset = IntelXe::kGgttOffset + static_cast<uint64_t>(entryIndex) * 8ULL;
-    if (ggttByteOffset + sizeof(uint64_t) > fMappedLength ||
+    if (ggttByteOffset + sizeof(uint64_t) > fRwMappedLength ||
         ggttByteOffset + sizeof(uint64_t) > (IntelXe::kGgttOffset + IntelXe::kGgttSize)) {
         return false;
     }

@@ -13,8 +13,9 @@ class MockGopMmio final : public IMmioAccessor {
 public:
     bool writable          = true;
     uint32_t failWriteReg  = 0xFFFFFFFFU;
-    bool dropSurfWrite     = false;
+    bool dropSurfWrite      = false;
     bool stickSurfOnRestore = false;
+    bool stickLiveOnRestore = false;
     bool dropTransAfterSwitch = false;
 
     // Exact live register values observed on HP 87FE (macOS Sequoia 15.8)
@@ -22,6 +23,7 @@ public:
     uint32_t planeStrideA  = 120U;
     uint32_t planeSizeA    = 0x0437077FU; // 1920x1080
     uint32_t planeSurfA    = 0x00000000U;
+    uint32_t planeSurfLiveA = 0x00000000U;
     uint32_t transConfA    = 0xC0000024U;
     uint32_t ddiBufCtlA    = 0x80000003U;
     uint32_t writeCount    = 0;
@@ -30,13 +32,14 @@ public:
 
     bool read32(uint32_t offset, uint32_t &outValue) const override {
         switch (offset) {
-            case Regs::kPlaneCtlA:    outValue = planeCtlA; return true;
-            case Regs::kPlaneStrideA: outValue = planeStrideA; return true;
-            case Regs::kPlaneSizeA:   outValue = planeSizeA; return true;
-            case Regs::kPlaneSurfA:   outValue = planeSurfA; return true;
-            case Regs::kTransConfA:   outValue = transConfA; return true;
-            case Regs::kDdiBufCtlA:   outValue = ddiBufCtlA; return true;
-            default:                  outValue = 0; return false;
+            case Regs::kPlaneCtlA:      outValue = planeCtlA; return true;
+            case Regs::kPlaneStrideA:   outValue = planeStrideA; return true;
+            case Regs::kPlaneSizeA:     outValue = planeSizeA; return true;
+            case Regs::kPlaneSurfA:     outValue = planeSurfA; return true;
+            case Regs::kPlaneSurfLiveA: outValue = planeSurfLiveA; return true;
+            case Regs::kTransConfA:     outValue = transConfA; return true;
+            case Regs::kDdiBufCtlA:     outValue = ddiBufCtlA; return true;
+            default:                    outValue = 0; return false;
         }
     }
 
@@ -52,6 +55,9 @@ public:
                 }
                 if (!dropSurfWrite) {
                     planeSurfA = value;
+                    if (!(stickLiveOnRestore && value == 0U)) {
+                        planeSurfLiveA = value;
+                    }
                 }
                 if (dropTransAfterSwitch && value != 0U) {
                     transConfA = 0U;
@@ -218,8 +224,16 @@ static void testFailureAndLifetimeProtection() {
     assert(sm.activeSurfaceCount() == 1 && mm.allocatedBytes() > 0);
     assert(ggttBackend.ptes[0] != 0ULL);
 
-    // Once restore becomes confirmed, cleanup succeeds
+    // Once restore becomes confirmed, test PLANE_SURFLIVE_A lagging before VBlank
     mmio.stickSurfOnRestore = false;
+    mmio.stickLiveOnRestore = true;
+    assert(!scanout.restoreAndCleanup(mmio, ggttBackend, sm));
+    assert(!scanout.result().restored && !scanout.result().resourcesFreed);
+    assert(sm.activeSurfaceCount() == 1 && mm.allocatedBytes() > 0);
+
+    // Once PLANE_SURFLIVE_A catches up at VBlank, cleanup succeeds
+    mmio.stickLiveOnRestore = false;
+    mmio.planeSurfLiveA     = 0U;
     assert(scanout.restoreAndCleanup(mmio, ggttBackend, sm));
     assert(scanout.result().restored && scanout.result().resourcesFreed);
     assert(sm.activeSurfaceCount() == 0 && mm.allocatedBytes() == 0);
