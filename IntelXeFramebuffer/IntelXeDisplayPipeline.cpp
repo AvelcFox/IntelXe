@@ -55,8 +55,19 @@ bool IntelXeHardwareDisplayOps::configurePlane(PipeId pipe, const SurfaceDesc &s
     if (!fMmio->write32(Regs::kPlaneSizeA, planeSize)) {
         return false;
     }
+    uint32_t formatCtl = 0;
+    switch (surf.layout.format) {
+        case PixelFormatKind::XRGB8888:
+            formatCtl = Regs::kPlaneCtlFormatXrgb8888;
+            break;
+        case PixelFormatKind::XRGB2101010:
+            formatCtl = Regs::kPlaneCtlFormatXrgb2101010;
+            break;
+        default:
+            return false;
+    }
     const uint32_t planeCtl = Regs::kPlaneCtlEnable |
-                              Regs::kPlaneCtlFormatXrgb8888 |
+                              formatCtl |
                               Regs::kPlaneCtlGammaDisable;
     if (!fMmio->write32(Regs::kPlaneCtlA, planeCtl)) {
         return false;
