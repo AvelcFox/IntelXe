@@ -13,6 +13,13 @@
 namespace IntelXe {
 
 size_t AuxPacketCodec::pack(const AuxRequest &req, uint32_t outWords[5]) {
+    // AUX carries a 20-bit address. Reject invalid input instead of silently
+    // truncating the upper bits into the four-bit address field in byte 0.
+    if (!outWords || req.address > 0xFFFFFU ||
+        req.txSize > kDpAuxMaxPayloadBytes || req.rxSize > kDpAuxMaxPayloadBytes) {
+        return 0;
+    }
+
     for (size_t w = 0; w < 5; ++w) {
         outWords[w] = 0;
     }
@@ -61,7 +68,7 @@ size_t AuxPacketCodec::pack(const AuxRequest &req, uint32_t outWords[5]) {
 }
 
 void AuxPacketCodec::unpack(const uint32_t inWords[5], size_t byteCount, uint8_t *outBytes) {
-    if (!outBytes || byteCount == 0) {
+    if (!inWords || !outBytes || byteCount == 0) {
         return;
     }
     const size_t limit = (byteCount > kDpAuxMaxPacketBytes) ? kDpAuxMaxPacketBytes : byteCount;
