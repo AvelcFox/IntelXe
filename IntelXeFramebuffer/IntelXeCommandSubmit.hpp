@@ -22,23 +22,27 @@ struct BcsSubmitResult {
     uint32_t execlistStatHi = 0;
     uint32_t scratch0       = 0;
     uint32_t scratch1       = 0;
+    uint32_t centerPixel    = 0;
+    bool     ppgttMapped    = false;
     const char *failureReason = nullptr;
 };
 
-// Stage H: Minimal BCS0 Ring Buffer Command Submission test (MI_STORE_DATA_IMM + XY_COLOR_BLT).
+// Stage H: Minimal BCS0 Gen12 Execlists Command Submission test (48-bit PPGTT + XY_COLOR_BLT).
 class IntelXeCommandSubmit {
 public:
     static constexpr uint32_t kFenceMagic0 = 0x1337C0DEU;
     static constexpr uint32_t kFenceMagic1 = 0xCAFEBABEU;
     static constexpr uint32_t kPollTries   = 500U; // ~50 ms at 100 us/step
+    static constexpr uint64_t kFbPpgttVa   = 0x0000000008000000ULL; // 128 MB (2 MB aligned)
 
-    // Allocates HWSP + Ring + Scratch in GGTT, submits MI_STORE_DATA_IMM + optional 2D solid rect
-    // blit into fbGgttOffset (if non-zero), polls completion, and cleans up safely.
+    // Allocates HWSP + Ring + Scratch + LRCA + 48-bit PPGTT, submits MI_STORE_DATA_IMM +
+    // XY_COLOR_BLT (solid orange rect at center of FB via PPGTT) + MI_FLUSH_DW, and cleans up.
     static bool runBcsSmokeTest(IMmioAccessor &mmio,
                                 IGgttBackend &ggttBackend,
                                 IntelXeMemoryManager &memMgr,
                                 uint32_t ggttBaseEntry,
-                                uint64_t fbGgttOffset,
+                                uint32_t fbMemObjId,
+                                uint32_t fbPageCount,
                                 uint32_t fbStrideBytes,
                                 BcsSubmitResult &outResult);
 };

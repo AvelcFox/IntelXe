@@ -1,0 +1,148 @@
+#include "IntelXePPGTT.hpp"
+
+#ifdef KERNEL
+#include <string.h>
+#else
+#include <string.h>
+#endif
+
+namespace IntelXe {
+
+IntelXePPGTT::~IntelXePPGTT() {
+    shutdown();
+}
+
+bool IntelXePPGTT::initialize(IntelXeMemoryManager *memMgr) {
+    shutdown();
+    if (!memMgr || !memMgr->isInitialized()) {
+        return false;
+    }
+
+    uint32_t memId = 0;
+    if (!memMgr->allocate(static_cast<uint64_t>(kTotalPages) * kGgttPageSize,
+                          kGgttPageSize,
+                          MemoryUsage::Scratch,
+                          MemFlags::CpuVisible | MemFlags::GpuVisible,
+                          memId)) {
+        return false;
+    }
+
+    const GpuMemoryObject *obj = memMgr->getObject(memId);
+    if (!obj || !obj->cpuVirtAddr) {
+        memMgr->release(memId);
+        return false;
+    }
+    memset(obj->cpuVirtAddr, 0, static_cast<size_t>(obj->sizeBytes));
+
+    const uint64_t pml4Phys = memMgr->getPagePhysAddr(memId, 0U);
+    const uint64_t pdptPhys = memMgr->getPagePhysAddr(memId, 1U);
+    const uint64_t pdPhys   = memMgr->getPagePhysAddr(memId, 2U);
+    if (pml4Phys == 0 || pdptPhys == 0 || pdPhys == 0) {
+        memMgr->release(memId);
+        return false;
+    }
+
+    for (uint32_t i = 0; i < kMaxPtPages; ++i) {
+        fPtPhys[i] = memMgr->getPagePhysAddr(memId, 3U + i);
+        if (fPtPhys[i] == 0) {
+            memMgr->release(memId);
+            return false;
+        }
+    }
+
+    uint8_t *baseVa = static_cast<uint8_t *>(obj->cpuVirtAddr);
+    uint64_t *pml4  = reinterpret_cast<uint64_t *>(baseVa + 0U * kGgttPageSize);
+    uint64_t *pdpt  = reinterpret_cast<uint64_t *>(baseVa + 1U * kGgttPageSize);
+
+    // Wire PML4[0] -> PDPT, PDPT[0] -> PD (covers GPU VA 0 .. 1 GB)
+    pml4[0] = (pdptPhys & kGgttPteAddrMask) | kPdeFlags;
+    pdpt[0] = (pdPhys   & kGgttPteAddrMask) | kPdeFlags;
+
+    memMgr->flushCpuCache(memId);
+
+    fMemMgr      = memMgr;
+    fTableMemId  = memId;
+    fPml4Phys    = pml4Phys;
+    fPdptPhys    = pdptPhys;
+    fPdPhys      = pdPhys;
+    fNextPtIdx   = 0;
+    fInitialized = true;
+    return true;
+}
+
+void IntelXePPGTT::shutdown() {
+    if (fMemMgr && fMemMgr->isInitialized() && fTableMemId != 0) {
+        fMemMgr->release(fTableMemId);
+    }
+    fMemMgr      = nullptr;
+    fTableMemId  = 0;
+    fPml4Phys    = 0;
+    fPdptPhys    = 0;
+    fPdPhys      = 0;
+    for (uint32_t i = 0; i < kMaxPtPages; ++i) {
+        fPtPhys[i] = 0;
+    }
+    fNextPtIdx   = 0;
+    fInitialized = false;
+}
+
+bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
+                                   const IntelXeMemoryManager &memMgr,
+                                   uint32_t memObjId,
+                                   uint32_t pageCount) {
+    if (!fInitialized || !fMemMgr || pageCount == 0) {
+        return false;
+    }
+    // Require 2 MB alignment and < 1 GB VA (single PD table)
+    static constexpr uint64_t k2Mb = 2ULL * 1024ULL * 1024ULL;
+    static constexpr uint64_t k1Gb = 1024ULL * 1024ULL * 1024ULL;
+    if ((gpuVaBase & (k2Mb - 1ULL)) != 0ULL) {
+        return false;
+    }
+    const uint64_t sizeBytes = static_cast<uint64_t>(pageCount) << kGgttPageShift;
+    if (gpuVaBase >= k1Gb || sizeBytes > (k1Gb - gpuVaBase)) {
+        return false;
+    }
+
+    const uint32_t neededPts = (pageCount + 511U) / 512U;
+    if (neededPts > (kMaxPtPages - fNextPtIdx)) {
+        return false;
+    }
+
+    const GpuMemoryObject *tblObj = fMemMgr->getObject(fTableMemId);
+    if (!tblObj || !tblObj->cpuVirtAddr) {
+        return false;
+    }
+    uint8_t *baseVa = static_cast<uint8_t *>(tblObj->cpuVirtAddr);
+    uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
+
+    const uint32_t startPdIdx = static_cast<uint32_t>((gpuVaBase >> 21U) & 0x1FFU);
+
+    for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+        const uint32_t ptSlot = fNextPtIdx + ptRel;
+        const uint32_t pdIdx  = startPdIdx + ptRel;
+        if (pdIdx >= 512U) {
+            return false;
+        }
+        uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
+        memset(pt, 0, static_cast<size_t>(kGgttPageSize));
+
+        const uint32_t pageOffset = ptRel * 512U;
+        const uint32_t countInPt  = ((pageCount - pageOffset) < 512U) ? (pageCount - pageOffset) : 512U;
+        for (uint32_t e = 0; e < countInPt; ++e) {
+            const uint64_t phys = memMgr.getPagePhysAddr(memObjId, pageOffset + e);
+            if (phys == 0 || !IntelXeGGTT::isValidPhysAddr(phys)) {
+                return false;
+            }
+            pt[e] = (phys & kGgttPteAddrMask) | kPteUncached;
+        }
+
+        pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
+    }
+
+    fNextPtIdx += neededPts;
+    fMemMgr->flushCpuCache(fTableMemId);
+    return true;
+}
+
+} // namespace IntelXe

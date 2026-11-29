@@ -78,6 +78,7 @@ CPP_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeSurfaceManager.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGopScanout.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGT.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXePPGTT.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeCommandSubmit.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayTopology.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDPCD.cpp"

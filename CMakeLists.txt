@@ -28,6 +28,7 @@ add_library(IntelXeFramebufferObj OBJECT
     IntelXeFramebuffer/IntelXeSurfaceManager.cpp
     IntelXeFramebuffer/IntelXeGopScanout.cpp
     IntelXeFramebuffer/IntelXeGT.cpp
+    IntelXeFramebuffer/IntelXePPGTT.cpp
     IntelXeFramebuffer/IntelXeCommandSubmit.cpp
     IntelXeFramebuffer/IntelXeDisplayTopology.cpp
     IntelXeFramebuffer/IntelXeDPCD.cpp

@@ -225,12 +225,16 @@ bool IntelXePCI::start(IOService *provider) {
                     const uint32_t cmdBaseEntry =
                         (fGopScanout.result().ggttStartEntry + fGopScanout.result().ggttPageCount + 16U) & ~3U;
                     const IntelXe::SurfaceDesc *gopSurf = fGopSurfMgr.getSurface(fGopScanout.activeSurfaceId());
-                    const uint32_t fbStride = gopSurf ? gopSurf->layout.strideBytes : 7680U;
+                    const uint32_t fbStride   = gopSurf ? gopSurf->layout.strideBytes : 7680U;
+                    const uint32_t fbMemObjId = gopSurf ? gopSurf->memoryObjectId : 0U;
+                    const uint32_t fbPages    = fGopScanout.result().ggttPageCount;
                     IntelXe::BcsSubmitResult cmdRes {};
                     const bool cmdOk = IntelXe::IntelXeCommandSubmit::runBcsSmokeTest(
                         fMmio, fHwGgtt, fGopMemMgr, cmdBaseEntry,
-                        fGopScanout.result().newGgttOffset, fbStride, cmdRes);
+                        fbMemObjId, fbPages, fbStride, cmdRes);
                     setProperty("IntelXe-Cmd-FenceOk", cmdOk);
+                    setProperty("IntelXe-Cmd-PpgttMapped", cmdRes.ppgttMapped);
+                    setProperty("IntelXe-Cmd-CenterPixel", static_cast<uint64_t>(cmdRes.centerPixel), 64);
                     setProperty("IntelXe-Cmd-Submitted", cmdRes.submitted);
                     setProperty("IntelXe-Cmd-HeadAdvanced", cmdRes.headAdvanced);
                     setProperty("IntelXe-Cmd-TailWritten", static_cast<uint64_t>(cmdRes.tailWritten), 64);
