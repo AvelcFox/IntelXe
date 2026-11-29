@@ -2,13 +2,6 @@ name: Native macOS KEXT Build
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "IntelXeFramebuffer/**"
-      - "Shared/**"
-      - "scripts/**"
-      - "CMakeLists.txt"
-      - ".github/workflows/macos-kext-build.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
