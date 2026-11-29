@@ -30,6 +30,7 @@ add_library(IntelXeFramebufferObj OBJECT
     IntelXeFramebuffer/IntelXeGT.cpp
     IntelXeFramebuffer/IntelXePPGTT.cpp
     IntelXeFramebuffer/IntelXeCommandSubmit.cpp
+    IntelXeFramebuffer/IntelXeUserClient.cpp
     IntelXeFramebuffer/IntelXeDisplayTopology.cpp
     IntelXeFramebuffer/IntelXeDPCD.cpp
     IntelXeFramebuffer/IntelXePHY.cpp

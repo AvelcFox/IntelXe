@@ -80,6 +80,7 @@ CPP_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGT.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePPGTT.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeCommandSubmit.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeUserClient.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayTopology.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDPCD.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePHY.cpp"

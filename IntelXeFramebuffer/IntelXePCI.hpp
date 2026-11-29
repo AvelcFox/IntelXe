@@ -6,6 +6,7 @@
 #include "IntelXeMMIO.hpp"
 #include "IntelXeDisplayDiagnostics.hpp"
 #include "IntelXeGopScanout.hpp"
+#include "IntelXeCommandSubmit.hpp"
 
 #ifndef INTELXE_DIAG_ONLY
 class IntelXeFramebuffer;
@@ -42,6 +43,10 @@ public:
     IntelXe::IntelXeHardwareGgttBackend &hwGgtt() { return fHwGgtt; }
     IntelXe::IntelXeMemoryManager &gopMemMgr() { return fGopMemMgr; }
 
+    bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count);
+    bool setScanoutVisible(bool showGpuSurface);
+    uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
+
 private:
     IOPCIDevice *fPciDevice = nullptr;
     bool         fPciOpen   = false;
@@ -56,6 +61,7 @@ private:
     IntelXe::IntelXeMemoryManager      fGopMemMgr {};
     IntelXe::IntelXeSurfaceManager     fGopSurfMgr {};
     IntelXe::IntelXeGopScanout         fGopScanout {};
+    IntelXe::IntelXeCommandSubmit      fBcsCtx {};
     bool                               fGopScanoutActive = false;
 #ifndef INTELXE_DIAG_ONLY
     IntelXeFramebuffer              *fFramebuffer = nullptr;

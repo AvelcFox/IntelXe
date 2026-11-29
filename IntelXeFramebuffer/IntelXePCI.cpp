@@ -154,6 +154,7 @@ bool IntelXePCI::start(IOService *provider) {
     setProperty("IntelXe-BAR2-Phys", fBar2.physAddr, 64);
     setProperty("IntelXe-BAR2-Size", fBar2.size, 64);
 
+    setProperty("IOUserClientClass", "IntelXeUserClient");
     registerService();
 
     // Opt-in First Hardware Scanout using active UEFI GOP pipeline (-intelxe_hw_scanout=1 or -intelxe_hw_scanout)
@@ -220,7 +221,7 @@ bool IntelXePCI::start(IOService *provider) {
                        gtInfo.forcewakeGtOk, gtInfo.forcewakeRenderOk, gtInfo.mirrorFuse3,
                        gtInfo.rcsTimestampDelta, gtInfo.bcsTimestampDelta, gtInfo.bcsRingMode);
 
-                // Stage H: Minimal BCS0 Ring Buffer Command Submission smoke test
+                // Stage H: Persistent BCS0 Execlists GPU Context + initial 2D blit smoke test
                 if (gtInfo.forcewakeGtOk && gtInfo.bcsIdle && fGopScanoutActive && fGopMemMgr.isInitialized()) {
                     const uint32_t cmdBaseEntry =
                         (fGopScanout.result().ggttStartEntry + fGopScanout.result().ggttPageCount + 16U) & ~3U;
@@ -229,12 +230,16 @@ bool IntelXePCI::start(IOService *provider) {
                     const uint32_t fbMemObjId = gopSurf ? gopSurf->memoryObjectId : 0U;
                     const uint32_t fbPages    = fGopScanout.result().ggttPageCount;
                     IntelXe::BcsSubmitResult cmdRes {};
-                    const bool cmdOk = IntelXe::IntelXeCommandSubmit::runBcsSmokeTest(
-                        fMmio, fHwGgtt, fGopMemMgr, cmdBaseEntry,
-                        fbMemObjId, fbPages, fbStride, cmdRes);
+                    bool cmdOk = false;
+                    if (fBcsCtx.initialize(&fMmio, &fHwGgtt, &fGopMemMgr, cmdBaseEntry,
+                                           fbMemObjId, fbPages, fbStride)) {
+                        const IntelXe::XeBlitRect initRect {760U, 440U, 1160U, 640U, 0x00FF8000U};
+                        cmdOk = fBcsCtx.submitBlitBatch(&initRect, 1U, &cmdRes);
+                    } else {
+                        cmdRes.failureReason = "ctx_init_failed";
+                    }
                     setProperty("IntelXe-Cmd-FenceOk", cmdOk);
                     setProperty("IntelXe-Cmd-PpgttMapped", cmdRes.ppgttMapped);
-                    setProperty("IntelXe-Cmd-CenterPixel", static_cast<uint64_t>(cmdRes.centerPixel), 64);
                     setProperty("IntelXe-Cmd-Submitted", cmdRes.submitted);
                     setProperty("IntelXe-Cmd-HeadAdvanced", cmdRes.headAdvanced);
                     setProperty("IntelXe-Cmd-TailWritten", static_cast<uint64_t>(cmdRes.tailWritten), 64);
@@ -309,8 +314,26 @@ void IntelXePCI::publishFramebufferChild() {
 }
 #endif
 
+bool IntelXePCI::submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count) {
+    if (!fBcsCtx.isInitialized()) {
+        return false;
+    }
+    return fBcsCtx.submitBlitBatch(rects, count, nullptr);
+}
+
+bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {
+    if (!fGopScanoutActive || !fMmio.isWritable()) {
+        return false;
+    }
+    const uint32_t target = showGpuSurface
+        ? (static_cast<uint32_t>(fGopScanout.result().newGgttOffset) & IntelXe::Regs::kPlaneSurfAddrMask)
+        : fGopScanout.savedState().planeSurfA;
+    return fMmio.write32(IntelXe::Regs::kPlaneSurfA, target);
+}
+
 void IntelXePCI::stop(IOService *provider) {
     XE_LOG("stop() enter; releasing MMIO and PCI resources");
+    fBcsCtx.shutdown();
     if (fGopScanoutActive) {
         if (fGopScanout.restoreAndCleanup(fMmio, fHwGgtt, fGopSurfMgr)) {
             fGopSurfMgr.shutdown();
