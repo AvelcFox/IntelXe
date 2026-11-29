@@ -114,7 +114,7 @@ public:
     /* 311 */ virtual IOReturn submitSwapCopy(IOAccelEvent *ev, IOAccelResource2 *dst, IOAccelResource2 *src);
     /* 312 */ virtual IOReturn populateAccelConfig(IOAccelConfig *config) = 0;
     /* 313 */ virtual uint64_t calcMaxGPUPhysicalMemoryBytes(uint64_t totalRam);
-    /* 314 */ virtual IOReturn configureDevice(IOPCIDevice *device) = 0;
+    /* 314 */ virtual bool configureDevice(IOPCIDevice *device) = 0;
     /* 315 */ virtual void teardownDevice(IOPCIDevice *device) = 0;
     /* 316 */ virtual IOAccelTask *createKernelGPUTask() = 0;
     /* 317 */ virtual void systemWillSleep();

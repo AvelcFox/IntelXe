@@ -80,7 +80,7 @@ public:
     IOAccelEventMachine2 *newEventMachine() override;
     IOAccelTask *createUserGPUTask() override;
     IOReturn populateAccelConfig(IOAccelConfig *config) override;
-    IOReturn configureDevice(IOPCIDevice *device) override;
+    bool configureDevice(IOPCIDevice *device) override;
     void teardownDevice(IOPCIDevice *device) override;
     IOAccelTask *createKernelGPUTask() override;
     IOAccelDisplayMachine *newDisplayMachine() override;

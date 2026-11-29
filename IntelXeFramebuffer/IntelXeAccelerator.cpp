@@ -137,28 +137,33 @@ void *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
     if (outSize) {
         *outSize = fStampAddr ? 4096U : 0U;
     }
+    XE_ACCEL_LOG("getStampMemory() -> %p size=%u", fStampAddr, outSize ? *outSize : 0U);
     return fStampAddr;
 }
 
 IOAccelEventMachine2 *IntelXeAccelerator::newEventMachine() {
-    return OSTypeAlloc(IntelXeEventMachine);
+    auto *em = OSTypeAlloc(IntelXeEventMachine);
+    XE_ACCEL_LOG("newEventMachine() -> %p", em);
+    return em;
 }
 
 IOAccelTask *IntelXeAccelerator::createUserGPUTask() {
     auto *t = OSTypeAlloc(IntelXeGpuTask);
-    if (t && !t->init(this, 0, nullptr)) {
+    const bool ok = t && t->init(this, 0, nullptr);
+    XE_ACCEL_LOG("createUserGPUTask() t=%p init=%d", t, ok);
+    if (t && !ok) {
         t->release();
         return nullptr;
     }
     return t;
 }
 
-IOReturn IntelXeAccelerator::populateAccelConfig(IOAccelConfig *) {
-    XE_ACCEL_LOG("populateAccelConfig()");
+IOReturn IntelXeAccelerator::populateAccelConfig(IOAccelConfig *cfg) {
+    XE_ACCEL_LOG("populateAccelConfig(%p)", cfg);
     return kIOReturnSuccess;
 }
 
-IOReturn IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
+bool IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("configureDevice(%p)", device);
     if (fAccelMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, nullptr)) {
         if (fKernelPpgtt.initialize(&fAccelMemMgr)) {
@@ -167,7 +172,7 @@ IOReturn IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
                          static_cast<unsigned long long>(fKernelPpgtt.pml4PhysAddr()));
         }
     }
-    return kIOReturnSuccess;
+    return true;
 }
 
 void IntelXeAccelerator::teardownDevice(IOPCIDevice *device) {
@@ -178,7 +183,9 @@ void IntelXeAccelerator::teardownDevice(IOPCIDevice *device) {
 
 IOAccelTask *IntelXeAccelerator::createKernelGPUTask() {
     auto *t = OSTypeAlloc(IntelXeGpuTask);
-    if (t && !t->init(this, 0, nullptr)) {
+    const bool ok = t && t->init(this, 0, nullptr);
+    XE_ACCEL_LOG("createKernelGPUTask() t=%p init=%d", t, ok);
+    if (t && !ok) {
         t->release();
         return nullptr;
     }
@@ -186,7 +193,9 @@ IOAccelTask *IntelXeAccelerator::createKernelGPUTask() {
 }
 
 IOAccelDisplayMachine *IntelXeAccelerator::newDisplayMachine() {
-    return OSTypeAlloc(IntelXeDisplayMachine);
+    auto *dm = OSTypeAlloc(IntelXeDisplayMachine);
+    XE_ACCEL_LOG("newDisplayMachine() -> %p", dm);
+    return dm;
 }
 IOAccelContext2 *IntelXeAccelerator::newGLContext() { return nullptr; }
 IOAccelContext2 *IntelXeAccelerator::newCLContext() { return nullptr; }
