@@ -61,11 +61,13 @@ void IntelXeEventMachine::writeBarrierElement(vendevtBarrierRec *, int idx, uint
 }
 
 IOReturn IntelXeMemoryMap::commitIntoGPUPageTable() {
-    return kIOReturnSuccess;
+    // GPU page-table insertion is not implemented; never report a successful map.
+    return kIOReturnUnsupported;
 }
 void IntelXeMemoryMap::releaseFromGPUPageTable() {}
 IOReturn IntelXeMemoryMap::updateGPUPageTable() {
-    return kIOReturnSuccess;
+    // GPU page-table updates are not implemented yet.
+    return kIOReturnUnsupported;
 }
 
 void IntelXeDisplayMachine::displayModeWillChange() {
@@ -77,37 +79,28 @@ void IntelXeDisplayMachine::displayModeDidChange() {
 
 IOReturn IntelXe2DContext::blitCopy(IOAccelEvent *, IOAccelResource2 *, IOAccelResource2 *,
                                     IOAccel2DBlitRectStruc *, uint32_t) {
-    return kIOReturnSuccess;
+    // No resource-to-resource copy path exists yet.
+    return kIOReturnUnsupported;
 }
-IOReturn IntelXe2DContext::blitFill(IOAccelEvent *, uint32_t color, IOAccelResource2 *,
-                                    IOAccel2DBlitRectStruc *rects, uint32_t count) {
-    auto *pci = IntelXePCI::sharedInstance();
-    if (pci && rects && count > 0) {
-        IntelXe::XeBlitRect r {};
-        r.x1 = 0;
-        r.y1 = 0;
-        r.x2 = 64;
-        r.y2 = 64;
-        r.color = color;
-        (void)pci->submitUserBlitBatch(&r, 1U, false);
-    }
-    return kIOReturnSuccess;
+IOReturn IntelXe2DContext::blitFill(IOAccelEvent *, uint32_t, IOAccelResource2 *,
+                                    IOAccel2DBlitRectStruc *, uint32_t) {
+    // The current BCS path only targets the diagnostic GOP surface; it does not
+    // implement IOAccelResource2 fills or translate IOAccel blit rectangles.
+    return kIOReturnUnsupported;
 }
 
-IOReturn IntelXeResource::rebuildPagingBuffer() { return kIOReturnSuccess; }
-IOReturn IntelXeResource::getLevelOffset(uint8_t, uint8_t, int *outOffset) {
-    if (outOffset) { *outOffset = 0; }
-    return kIOReturnSuccess;
+IOReturn IntelXeResource::rebuildPagingBuffer() { return kIOReturnUnsupported; }
+IOReturn IntelXeResource::getLevelOffset(uint8_t, uint8_t, int *) {
+    return kIOReturnUnsupported;
 }
-IOReturn IntelXeResource::getBackingLevelOffset(uint8_t, uint8_t, int *outOffset) {
-    if (outOffset) { *outOffset = 0; }
-    return kIOReturnSuccess;
+IOReturn IntelXeResource::getBackingLevelOffset(uint8_t, uint8_t, int *) {
+    return kIOReturnUnsupported;
 }
 void IntelXeResource::calculateIOSurfaceDeviceCacheVRAMBytes(uint64_t *a, uint64_t *b) {
     if (a) { *a = 0; }
     if (b) { *b = 0; }
 }
-IOReturn IntelXeResource::addToAperture() { return kIOReturnSuccess; }
+IOReturn IntelXeResource::addToAperture() { return kIOReturnUnsupported; }
 void IntelXeResource::removeFromAperture() {}
 IOMemoryDescriptor *IntelXeResource::getApertureMemoryDescriptor(uint64_t *outOffset) {
     if (outOffset) { *outOffset = 0; }
