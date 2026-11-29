@@ -19,7 +19,7 @@ class IOAccelCommandQueue;
 class IOAccelConfig;
 class IOAccelContext2;
 class IOAccelDevice2;
-class IOAccelDisplayMachine2;
+class IOAccelDisplayMachine;
 class IOAccelDisplayPipe2;
 class IOAccelDrawable2;
 class IOAccelEvent;
@@ -122,7 +122,7 @@ public:
     /* 319 */ virtual void systemWillChangeSpeed();
     /* 320 */ virtual void systemDidChangeSpeed();
     /* 321 */ virtual bool configIsHeadless();
-    /* 322 */ virtual IOAccelDisplayMachine2 *newDisplayMachine() = 0;
+    /* 322 */ virtual IOAccelDisplayMachine *newDisplayMachine() = 0;
     /* 323 */ virtual IOAccelShared2 *newShared();
     /* 324 */ virtual IOAccelSharedUserClient2 *newSharedUserClient();
     /* 325 */ virtual IOAccelDevice2 *newDevice();

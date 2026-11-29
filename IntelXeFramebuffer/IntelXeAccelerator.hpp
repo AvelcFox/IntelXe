@@ -24,6 +24,33 @@ public:
     IOMemoryDescriptor *getApertureMemoryDescriptor(uint64_t *outOffset) override;
 };
 
+class IntelXeEventMachine : public IOAccelEventMachineFast2 {
+    OSDeclareDefaultStructors(IntelXeEventMachine)
+
+public:
+    void writeStamp(int idx, vendevtCommandRec *rec, uint32_t val) override;
+    void prepareBarrier(vendevtBarrierRec *rec) override;
+    void completeBarrier(vendevtBarrierRec *rec) override;
+    void writeBarrierElement(vendevtBarrierRec *rec, int idx, uint32_t val) override;
+};
+
+class IntelXeMemoryMap : public IOAccelMemoryMap {
+    OSDeclareDefaultStructors(IntelXeMemoryMap)
+
+public:
+    IOReturn commitIntoGPUPageTable() override;
+    void releaseFromGPUPageTable() override;
+    IOReturn updateGPUPageTable() override;
+};
+
+class IntelXeDisplayMachine : public IOAccelDisplayMachine {
+    OSDeclareDefaultStructors(IntelXeDisplayMachine)
+
+public:
+    void displayModeWillChange() override;
+    void displayModeDidChange() override;
+};
+
 class IntelXeAccelerator : public IOGraphicsAccelerator2 {
     OSDeclareDefaultStructors(IntelXeAccelerator)
 
@@ -44,7 +71,7 @@ public:
     IOReturn configureDevice(IOPCIDevice *device) override;
     void teardownDevice(IOPCIDevice *device) override;
     IOAccelTask *createKernelGPUTask() override;
-    IOAccelDisplayMachine2 *newDisplayMachine() override;
+    IOAccelDisplayMachine *newDisplayMachine() override;
     IOAccelContext2 *newGLContext() override;
     IOAccelContext2 *newCLContext() override;
     IOAccelSurface *newSurface() override;
@@ -56,5 +83,7 @@ public:
     IOAccelMemoryMap *newMemoryMap() override;
 
 private:
-    IOPCIDevice *fPciDevice = nullptr;
+    IOPCIDevice              *fPciDevice = nullptr;
+    IOBufferMemoryDescriptor *fStampDesc = nullptr;
+    void                     *fStampAddr = nullptr;
 };

@@ -9,7 +9,22 @@
 OSDefineMetaClassAndStructors(IntelXeGpuTask, IOAccelTask)
 OSDefineMetaClassAndStructors(IntelXeSysMemory, IOAccelSysMemory)
 OSDefineMetaClassAndStructors(IntelXeResource, IOAccelResource2)
+OSDefineMetaClassAndStructors(IntelXeEventMachine, IOAccelEventMachineFast2)
+OSDefineMetaClassAndStructors(IntelXeMemoryMap, IOAccelMemoryMap)
+OSDefineMetaClassAndStructors(IntelXeDisplayMachine, IOAccelDisplayMachine)
 OSDefineMetaClassAndStructors(IntelXeAccelerator, IOGraphicsAccelerator2)
+
+void IntelXeEventMachine::writeStamp(int, vendevtCommandRec *, uint32_t) {}
+void IntelXeEventMachine::prepareBarrier(vendevtBarrierRec *) {}
+void IntelXeEventMachine::completeBarrier(vendevtBarrierRec *) {}
+void IntelXeEventMachine::writeBarrierElement(vendevtBarrierRec *, int, uint32_t) {}
+
+IOReturn IntelXeMemoryMap::commitIntoGPUPageTable() { return kIOReturnSuccess; }
+void IntelXeMemoryMap::releaseFromGPUPageTable() {}
+IOReturn IntelXeMemoryMap::updateGPUPageTable() { return kIOReturnSuccess; }
+
+void IntelXeDisplayMachine::displayModeWillChange() {}
+void IntelXeDisplayMachine::displayModeDidChange() {}
 
 IOReturn IntelXeResource::rebuildPagingBuffer() { return kIOReturnSuccess; }
 IOReturn IntelXeResource::getLevelOffset(uint8_t, uint8_t, int *outOffset) {
@@ -74,6 +89,12 @@ bool IntelXeAccelerator::start(IOService *provider) {
 void IntelXeAccelerator::stop(IOService *provider) {
     XE_ACCEL_LOG("stop() enter");
     IOGraphicsAccelerator2::stop(provider);
+    if (fStampDesc) {
+        fStampDesc->complete();
+        fStampDesc->release();
+        fStampDesc = nullptr;
+        fStampAddr = nullptr;
+    }
     fPciDevice = nullptr;
 }
 
@@ -90,13 +111,28 @@ bool IntelXeAccelerator::isIdle() {
 }
 
 void *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
-    if (outSize) {
-        *outSize = 0;
+    if (!fStampDesc) {
+        fStampDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096U, 0);
+        if (fStampDesc && fStampDesc->prepare() == kIOReturnSuccess) {
+            fStampAddr = fStampDesc->getBytesNoCopy();
+            if (fStampAddr) {
+                bzero(fStampAddr, 4096U);
+            }
+        } else if (fStampDesc) {
+            fStampDesc->release();
+            fStampDesc = nullptr;
+        }
     }
-    return nullptr;
+    if (outSize) {
+        *outSize = fStampAddr ? 4096U : 0U;
+    }
+    return fStampAddr;
 }
 
-IOAccelEventMachine2 *IntelXeAccelerator::newEventMachine() { return nullptr; }
+IOAccelEventMachine2 *IntelXeAccelerator::newEventMachine() {
+    return OSTypeAlloc(IntelXeEventMachine);
+}
 
 IOAccelTask *IntelXeAccelerator::createUserGPUTask() {
     auto *t = OSTypeAlloc(IntelXeGpuTask);
@@ -130,7 +166,9 @@ IOAccelTask *IntelXeAccelerator::createKernelGPUTask() {
     return t;
 }
 
-IOAccelDisplayMachine2 *IntelXeAccelerator::newDisplayMachine() { return nullptr; }
+IOAccelDisplayMachine *IntelXeAccelerator::newDisplayMachine() {
+    return OSTypeAlloc(IntelXeDisplayMachine);
+}
 IOAccelContext2 *IntelXeAccelerator::newGLContext() { return nullptr; }
 IOAccelContext2 *IntelXeAccelerator::newCLContext() { return nullptr; }
 IOAccelSurface *IntelXeAccelerator::newSurface() { return nullptr; }
@@ -139,4 +177,4 @@ IOAccelContext2 *IntelXeAccelerator::newVideoContext() { return nullptr; }
 IOAccelSysMemory *IntelXeAccelerator::newSysMemory() { return OSTypeAlloc(IntelXeSysMemory); }
 IOAccelVidMemory *IntelXeAccelerator::newVidMemory() { return nullptr; }
 IOAccelResource2 *IntelXeAccelerator::newResource() { return OSTypeAlloc(IntelXeResource); }
-IOAccelMemoryMap *IntelXeAccelerator::newMemoryMap() { return nullptr; }
+IOAccelMemoryMap *IntelXeAccelerator::newMemoryMap() { return OSTypeAlloc(IntelXeMemoryMap); }
