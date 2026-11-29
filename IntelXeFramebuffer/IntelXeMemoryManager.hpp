@@ -64,6 +64,8 @@ public:
     bool initialize(uint64_t budgetBytes = kDefaultGraphicsBudgetBytes,
                     IntelXeGGTT *ggtt = nullptr);
     void shutdown();
+    // Intentionally retain backing descriptors if hardware may still scan them out.
+    void abandonAndPinAll();
 
     bool isInitialized() const { return fInitialized; }
     uint64_t budgetBytes() const { return fBudgetBytes; }
