@@ -143,25 +143,45 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
 }
 
 void IntelXeCommandSubmit::shutdown() {
-    if (fGgtt && fGgtt->isWritable()) {
-        if (fDoubleBuffered && fBackGgttEntry != 0) {
-            for (uint32_t i = 0; i < fFbPageCount; ++i) {
-                fGgtt->writePte(fBackGgttEntry + i, 0ULL);
+    bool cleanupOk = true;
+    const bool hasBackMapping = fDoubleBuffered && fBackGgttEntry != 0;
+    const bool hasContextMapping = fInitialized && fGgttBaseEntry != 0;
+    if (hasBackMapping || hasContextMapping) {
+        if (!fGgtt || !fGgtt->isWritable()) {
+            cleanupOk = false;
+        } else {
+            if (hasBackMapping) {
+                for (uint32_t i = 0; i < fFbPageCount; ++i) {
+                    if (!fGgtt->writePte(fBackGgttEntry + i, 0ULL)) {
+                        cleanupOk = false;
+                    }
+                }
+            }
+            if (hasContextMapping) {
+                for (uint32_t i = 0; i < kContextPages; ++i) {
+                    if (!fGgtt->writePte(fGgttBaseEntry + i, 0ULL)) {
+                        cleanupOk = false;
+                    }
+                }
+            }
+            if (!fGgtt->flushTlb()) {
+                cleanupOk = false;
             }
         }
-        if (fInitialized && fGgttBaseEntry != 0) {
-            for (uint32_t i = 0; i < kContextPages; ++i) {
-                fGgtt->writePte(fGgttBaseEntry + i, 0ULL);
-            }
-        }
-        fGgtt->flushTlb();
     }
+
     if (fMemMgr && fMemMgr->isInitialized()) {
-        if (fBackMemId != 0) {
-            fMemMgr->release(fBackMemId);
-        }
-        if (fMemId != 0) {
-            fMemMgr->release(fMemId);
+        if (!cleanupOk) {
+            // A stale GGTT translation may still reference command or back-buffer
+            // pages. Pin all backing descriptors instead of returning them to VM.
+            fMemMgr->abandonAndPinAll();
+        } else {
+            if (fBackMemId != 0) {
+                fMemMgr->release(fBackMemId);
+            }
+            if (fMemId != 0) {
+                fMemMgr->release(fMemId);
+            }
         }
     }
     fPpgtt.shutdown();
