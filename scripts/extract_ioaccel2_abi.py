@@ -70,7 +70,7 @@ def main():
                         continue
                     end = data.index(b"\0", stroff + n_strx)
                     name = data[stroff + n_strx : end].decode("ascii", "replace")
-                    if "IOGraphicsAccelerator2" in name or "IOAccel" in name or "IOService" in name or "OSObject" in name or "OSMetaClass" in name or "__cxa_pure_virtual" in name:
+                    if "IOGraphicsAccelerator2" in name or "IntelAccelerator" in name or "IOAccel" in name or "IOService" in name or "OSObject" in name or "OSMetaClass" in name or "__cxa_pure_virtual" in name:
                         addr_to_sym[n_value] = name
                         sym_to_addr[name] = n_value
             c += cmdsize
@@ -108,16 +108,25 @@ def main():
     # SystemKernelExtensions.kc uses DYLD_CHAINED_PTR_64_KERNEL_CACHE:
     #   bits [29:0] = target vm offset from KC base (0x3FFFFFFF mask)
     #   bits [50:49] = cache level (0 = BootKC/kernel, 1 = SystemKC)
-    print("=== VTABLE __ZTV22IOGraphicsAccelerator2 (slots 250..450) ===")
-    for slot in range(250, 450):
+    icl_vtv_va = sym_to_addr.get("__ZTV16IntelAccelerator")
+    icl_vtv_foff = vm_to_file(icl_vtv_va) if icl_vtv_va else None
+    print(f"__ZTV16IntelAccelerator: va={hex(icl_vtv_va) if icl_vtv_va else None}")
+
+    print("=== VTABLE __ZTV22IOGraphicsAccelerator2 vs __ZTV16IntelAccelerator (slots 268..352) ===")
+    for slot in range(268, 353):
         val = struct.unpack_from("<Q", data, vtv_foff + slot * 8)[0]
         if val == 0:
             print(f"--- END OF VTABLE at slot {slot} ---")
             break
         target = val & 0x3FFFFFFF
-        cache_lvl = (val >> 30) & 0x3
         sym = addr_to_sym.get(target) or addr_to_sym.get(val, "")
-        print(f"slot {slot:3d} (+0x{slot*8:03x}): lvl={cache_lvl} tgt=0x{target:08x}  {sym}")
+        icl_sym = ""
+        if icl_vtv_foff:
+            ival = struct.unpack_from("<Q", data, icl_vtv_foff + slot * 8)[0]
+            itgt = ival & 0x3FFFFFFF
+            icl_sym = addr_to_sym.get(itgt) or addr_to_sym.get(ival, "")
+        marker = "PURE" if (val & 0x3FFFFFFF) == 0x00975ad0 else "    "
+        print(f"slot {slot:3d} (+0x{slot*8:03x}) [{marker}]: {sym:<75} | ICL: {icl_sym}")
 
 
 if __name__ == "__main__":
