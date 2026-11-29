@@ -29,17 +29,25 @@ bool IntelXeEventMachine::init(IOGraphicsAccelerator2 *accel, uint32_t a, int b)
     if (!IOAccelEventMachineFast2::init(accel, a, b)) {
         return false;
     }
-    fEmInitialized = true;
     auto *xeAccel = OSDynamicCast(IntelXeAccelerator, accel);
-    if (xeAccel) {
-        unsigned int sz = 0;
-        (void)xeAccel->getStampMemory(&sz);
-        if (xeAccel->stampMemory()) {
-            setStampBaseAddress(reinterpret_cast<volatile uint32_t *>(xeAccel->stampMemory()));
-            XE_ACCEL_LOG("IntelXeEventMachine::init(a=%u, b=%d) setStampBaseAddress(%p)",
-                         a, b, xeAccel->stampMemory());
-        }
+    if (!xeAccel) {
+        fEmInitialized = false;
+        return false;
     }
+
+    unsigned int sz = 0;
+    (void)xeAccel->getStampMemory(&sz);
+    void *stampBase = xeAccel->stampMemory();
+    if (!stampBase || sz < (4U * sizeof(uint32_t))) {
+        XE_ACCEL_LOG("IntelXeEventMachine::init() failed: usable stamp memory unavailable");
+        fEmInitialized = false;
+        return false;
+    }
+
+    setStampBaseAddress(reinterpret_cast<volatile uint32_t *>(stampBase));
+    fEmInitialized = true;
+    XE_ACCEL_LOG("IntelXeEventMachine::init(a=%u, b=%d) setStampBaseAddress(%p)",
+                 a, b, stampBase);
     return true;
 }
 
