@@ -65,121 +65,41 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
                                           uint32_t searchStartEntry, uint32_t searchEndEntry,
                                           uint32_t gopSurfEntry, uint32_t &outStartEntry) {
     outStartEntry = 0;
-    if (pageCount == 0 || searchStartEntry < 0x1000U || searchEndEntry <= searchStartEntry) {
-        return false;
-    }
-    if (pageCount > (searchEndEntry - searchStartEntry)) {
+    if (pageCount == 0 || searchStartEntry < 0x1000U ||
+        searchEndEntry <= searchStartEntry ||
+        pageCount > (searchEndEntry - searchStartEntry)) {
         return false;
     }
 
+    // Only an exactly zero PTE is considered unmapped. A cleared Valid bit is
+    // not enough: non-zero entries can encode stale or otherwise reserved state.
+    // Read failures are treated as occupied, never as free.
+    const uint64_t gopEnd = static_cast<uint64_t>(gopSurfEntry) + pageCount;
     uint32_t runStart = searchStartEntry;
-    uint32_t runLen   = 0;
+    uint32_t runLen = 0;
 
-    // Pass 1: strictly unmapped entries (bit 0 == 0)
     for (uint32_t entry = searchStartEntry; entry < searchEndEntry; ++entry) {
-        if (entry >= gopSurfEntry && entry < (gopSurfEntry + pageCount)) {
-            runLen   = 0;
+        if (static_cast<uint64_t>(entry) >= gopSurfEntry &&
+            static_cast<uint64_t>(entry) < gopEnd) {
+            runLen = 0;
             runStart = entry + 1U;
             continue;
         }
 
         uint64_t pte = 0;
-        if (!ggttBackend.readPte(entry, pte)) {
-            runLen   = 0;
+        if (!ggttBackend.readPte(entry, pte) || pte != 0ULL) {
+            runLen = 0;
             runStart = entry + 1U;
             continue;
         }
 
-        if ((pte & 1ULL) == 0ULL) {
-            if (runLen == 0) {
-                runStart = entry;
-            }
-            ++runLen;
-            if (runLen == pageCount) {
-                outStartEntry = runStart;
-                return true;
-            }
-        } else {
-            runLen   = 0;
-            runStart = entry + 1U;
+        if (runLen == 0) {
+            runStart = entry;
         }
-    }
-
-    // Pass 2: upper aperture (>= 128 MB, < 256 MB) uninitialized DRAM-garbage PTEs.
-    // Valid Tiger Lake GGTT PTEs have bits 63:39 == 0 and all reserved flag bits == 0.
-    const uint32_t upperStart = (searchStartEntry > 0x8000U) ? searchStartEntry : 0x8000U;
-    const uint32_t upperEnd   = (searchEndEntry < 0x10000U) ? searchEndEntry : 0x10000U;
-    if (upperEnd > upperStart && (upperEnd - upperStart) >= pageCount) {
-        runLen   = 0;
-        runStart = upperStart;
-        for (uint32_t entry = upperStart; entry < upperEnd; ++entry) {
-            if (entry >= gopSurfEntry && entry < (gopSurfEntry + pageCount)) {
-                runLen   = 0;
-                runStart = entry + 1U;
-                continue;
-            }
-            uint64_t pte = 0;
-            if (!ggttBackend.readPte(entry, pte)) {
-                runLen   = 0;
-                runStart = entry + 1U;
-                continue;
-            }
-            const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);
-            if (!dec.valid || dec.hasReservedSet) {
-                if (runLen == 0) {
-                    runStart = entry;
-                }
-                ++runLen;
-                if (runLen == pageCount) {
-                    outStartEntry = runStart;
-                    return true;
-                }
-            } else {
-                runLen   = 0;
-                runStart = entry + 1U;
-            }
-        }
-
-        // Pass 3: GSM DRAM statistical fallback in upper aperture (>= 128 MB, < 256 MB).
-        // Uninitialized DRAM can occasionally contain isolated 64-bit words whose bits happen to
-        // satisfy decodePte() without reserved bits set. If a contiguous window of pageCount
-        // entries outside GOP has >= 90% reserved-bit garbage and no run > 4 consecutive
-        // valid-looking PTEs, it is guaranteed to be uninitialized GSM DRAM rather than live
-        // firmware/OS mappings.
-        for (uint32_t winStart = upperStart; (winStart + pageCount) <= upperEnd; winStart += 64U) {
-            if (winStart < (gopSurfEntry + pageCount) && (winStart + pageCount) > gopSurfEntry) {
-                continue;
-            }
-            uint32_t garbageCount  = 0;
-            uint32_t validRun      = 0;
-            uint32_t maxValidRun   = 0;
-            bool     readFailed    = false;
-            for (uint32_t i = 0; i < pageCount; ++i) {
-                uint64_t pte = 0;
-                if (!ggttBackend.readPte(winStart + i, pte)) {
-                    readFailed = true;
-                    break;
-                }
-                const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);
-                if (!dec.valid || dec.hasReservedSet) {
-                    if (dec.hasReservedSet) {
-                        ++garbageCount;
-                    }
-                    validRun = 0;
-                } else {
-                    ++validRun;
-                    if (validRun > maxValidRun) {
-                        maxValidRun = validRun;
-                    }
-                    if (maxValidRun > 4U) {
-                        break;
-                    }
-                }
-            }
-            if (!readFailed && maxValidRun <= 4U && (garbageCount * 10U) >= (pageCount * 9U)) {
-                outStartEntry = winStart;
-                return true;
-            }
+        ++runLen;
+        if (runLen == pageCount) {
+            outStartEntry = runStart;
+            return true;
         }
     }
 
