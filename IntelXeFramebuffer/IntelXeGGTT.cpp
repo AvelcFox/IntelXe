@@ -341,28 +341,22 @@ bool IntelXeGGTT::mapContiguous(uint32_t allocId, uint64_t cpuPhysBase, GgttCach
         return false;
     }
 
+    // Mark the range as potentially mapped before the first PTE write. If a
+    // later write or TLB flush fails, unmapAndFree() must still clear the entire
+    // range before the allocation can be reused.
+    range->mapped = true;
     for (uint32_t i = 0; i < range->pageCount; ++i) {
         const uint64_t pagePhys = cpuPhysBase + (static_cast<uint64_t>(i) << kGgttPageShift);
         uint64_t pte = 0;
         if (!encodePte(pagePhys, cache, true, pte) ||
             !fBackend->writePte(range->startEntry + i, pte)) {
-            for (uint32_t j = 0; j < i; ++j) {
-                fBackend->writePte(range->startEntry + j, 0ULL);
-            }
-            if (i > 0) {
-                fBackend->flushTlb();
-            }
             return false;
         }
     }
 
     if (!fBackend->flushTlb()) {
-        for (uint32_t j = 0; j < range->pageCount; ++j) {
-            fBackend->writePte(range->startEntry + j, 0ULL);
-        }
         return false;
     }
-    range->mapped = true;
     return true;
 }
 
@@ -383,27 +377,20 @@ bool IntelXeGGTT::mapPages(uint32_t allocId, const uint64_t *cpuPhysPages, size_
         }
     }
 
+    // As with mapContiguous(), preserve the allocation as mapped/uncertain
+    // until a full unmap and TLB flush have both succeeded.
+    range->mapped = true;
     for (size_t i = 0; i < pageCount; ++i) {
         uint64_t pte = 0;
         if (!encodePte(cpuPhysPages[i], cache, true, pte) ||
             !fBackend->writePte(range->startEntry + static_cast<uint32_t>(i), pte)) {
-            for (size_t j = 0; j < i; ++j) {
-                fBackend->writePte(range->startEntry + static_cast<uint32_t>(j), 0ULL);
-            }
-            if (i > 0) {
-                fBackend->flushTlb();
-            }
             return false;
         }
     }
 
     if (!fBackend->flushTlb()) {
-        for (size_t j = 0; j < pageCount; ++j) {
-            fBackend->writePte(range->startEntry + static_cast<uint32_t>(j), 0ULL);
-        }
         return false;
     }
-    range->mapped = true;
     return true;
 }
 
@@ -416,11 +403,22 @@ bool IntelXeGGTT::unmapAndFree(uint32_t allocId) {
         return false;
     }
 
-    if (range->mapped && fBackend && fBackend->isWritable()) {
-        for (uint32_t i = 0; i < range->pageCount; ++i) {
-            fBackend->writePte(range->startEntry + i, 0ULL);
+    if (range->mapped) {
+        if (!fBackend || !fBackend->isWritable()) {
+            return false;
         }
-        fBackend->flushTlb();
+        for (uint32_t i = 0; i < range->pageCount; ++i) {
+            if (!fBackend->writePte(range->startEntry + i, 0ULL)) {
+                // Keep the allocation reserved; some PTEs may still be live.
+                return false;
+            }
+        }
+        if (!fBackend->flushTlb()) {
+            // PTE writes may have landed, but stale translations are possible.
+            // Keep the range and its backing memory pinned rather than reusing it.
+            return false;
+        }
+        range->mapped = false;
     }
 
     if (fAllocatedBytes >= range->sizeBytes) {
