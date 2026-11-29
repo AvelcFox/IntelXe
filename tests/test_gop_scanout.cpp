@@ -127,10 +127,11 @@ static void testCompatibilityAndGgttScan() {
     mmio.planeStrideA = 60U;
     assert(!IntelXeGopScanout::verifyGopPipelineCompatible(mmio, saved, reason));
 
-    // GGTT scan skips occupied entries and finds contiguous 2025-page window
+    // GGTT scan skips occupied entries and treats invalid-bit (bit 0 == 0) non-zero PTEs as free
     MockGopGgtt ggtt {};
     ggtt.ptes[0] = 0x000000007C800001ULL;
     ggtt.ptes[1] = 0x000000007C801001ULL;
+    ggtt.ptes[2] = 0x0000000000000002ULL; // Unmapped (valid bit 0 == 0)
     uint32_t startEntry = 0;
     assert(IntelXeGopScanout::findFreeGgttRange(ggtt, 2025U, 0x2000U, 0x3000U, 0U, startEntry));
     assert(startEntry == 0x2002U);

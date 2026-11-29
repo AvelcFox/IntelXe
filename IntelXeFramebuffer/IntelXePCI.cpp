@@ -179,6 +179,10 @@ bool IntelXePCI::start(IOService *provider) {
                 setProperty("IntelXe-GopScanout-Active", fGopScanoutActive);
                 setProperty("IntelXe-GopScanout-GgttOffset", res.newGgttOffset, 64);
                 setProperty("IntelXe-GopScanout-PostCheck", res.postCheckOk);
+                setProperty("IntelXe-GGTT-Sample2000", res.ggttSample2000, 64);
+                setProperty("IntelXe-GGTT-Sample10000", res.ggttSample10000, 64);
+                setProperty("IntelXe-GGTT-InvalidRunMax", res.ggttInvalidRunMax, 32);
+                setProperty("IntelXe-GGTT-ReadErrors", res.ggttReadErrors, 32);
                 if (res.failureReason) {
                     setProperty("IntelXe-GopScanout-Failure", res.failureReason);
                     XE_LOG("GOP diagnostic scanout failed: %s", res.failureReason);

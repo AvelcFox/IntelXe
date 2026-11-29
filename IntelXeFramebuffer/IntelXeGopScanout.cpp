@@ -90,7 +90,7 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
             continue;
         }
 
-        if (pte == 0ULL) {
+        if ((pte & 1ULL) == 0ULL) {
             if (runLen == 0) {
                 runStart = entry;
             }
@@ -227,8 +227,27 @@ bool IntelXeGopScanout::activateDiagnosticScanout(IMmioAccessor &mmio,
     const uint32_t gopEntry  = (fSaved.planeSurfA & Regs::kPlaneSurfAddrMask) >> kGgttPageShift;
     uint32_t startEntry      = 0;
 
+    ggttBackend.readPte(0x2000U, fResult.ggttSample2000);
+    ggttBackend.readPte(0x10000U, fResult.ggttSample10000);
+
     if (!findFreeGgttRange(ggttBackend, pageCount, searchStartEntry, searchEndEntry,
                            gopEntry, startEntry)) {
+        uint32_t curRun = 0;
+        for (uint32_t e = searchStartEntry; e < searchEndEntry; ++e) {
+            uint64_t pte = 0;
+            if (!ggttBackend.readPte(e, pte)) {
+                ++fResult.ggttReadErrors;
+                curRun = 0;
+            } else if ((pte & 1ULL) == 0ULL &&
+                       !(e >= gopEntry && e < (gopEntry + pageCount))) {
+                ++curRun;
+                if (curRun > fResult.ggttInvalidRunMax) {
+                    fResult.ggttInvalidRunMax = curRun;
+                }
+            } else {
+                curRun = 0;
+            }
+        }
         surfMgr.destroySurface(fSurfaceId);
         fSurfaceId            = 0;
         fResult.failureReason = "no_contiguous_free_ggtt_range";

@@ -30,6 +30,10 @@ struct GopScanoutResult {
     uint32_t    ggttStartEntry   = 0;
     uint32_t    ggttPageCount    = 0;
     uint64_t    newGgttOffset    = kInvalidGgttOffset;
+    uint32_t    ggttInvalidRunMax = 0;
+    uint32_t    ggttReadErrors   = 0;
+    uint64_t    ggttSample2000   = 0;
+    uint64_t    ggttSample10000  = 0;
     const char *failureReason    = nullptr;
 };
 
@@ -39,7 +43,7 @@ struct GopScanoutResult {
 class IntelXeGopScanout {
 public:
     static constexpr uint32_t kDefaultSearchStartEntry = 0x2000U;  // 32 MB GGTT offset
-    static constexpr uint32_t kDefaultSearchEndEntry   = 0x10000U; // 256 MB GMADR boundary
+    static constexpr uint32_t kDefaultSearchEndEntry   = 0x40000U; // 1 GB GGTT (32-bit PLANE_SURF_A safe)
     static constexpr uint32_t kMaxRestorePollTries     = 64U;
 
     IntelXeGopScanout() = default;
