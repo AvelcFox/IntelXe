@@ -63,7 +63,7 @@ public:
     static constexpr uint64_t kBackFbPpgttVa  = 0x0000000009000000ULL; // Back FB:  144 MB
     static constexpr uint32_t kRingPages      = 4U;  // 16 KB Ring Buffer
     static constexpr uint32_t kMaxBatchRects  = 500U;
-    static constexpr uint32_t kContextPages   = 1U + kRingPages + 1U + 2U; // 8 pages
+    static constexpr uint32_t kContextPages   = 1U + kRingPages + 1U + 2U + 2U; // HWSP + 4*Ring + Scratch + 2*BCS_LRCA + 2*RCS_LRCA = 10 pages
 
     IntelXeCommandSubmit() = default;
     ~IntelXeCommandSubmit() = default;

@@ -324,7 +324,7 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     (void)fMmio->write32(Regs::kBcs0RingModeGen7, Regs::kRingModeRunListSet);
 
     const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
-    const uint32_t descHi = (seq & 0x000FFFFFU) | 1U;
+    const uint32_t descHi = ((seq & 0x0007FFFFU) << 1) | 1U;
 
     const bool wLo = fMmio->write32(Regs::kBcs0ExeclistSq0Lo, descLo);
     const bool wHi = fMmio->write32(Regs::kBcs0ExeclistSq0Hi, descHi);
@@ -399,13 +399,13 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     const uint32_t hwspGgtt    = (fGgttBaseEntry + 0U) << kGgttPageShift;
     const uint32_t ringGgtt    = (fGgttBaseEntry + 1U) << kGgttPageShift;
     const uint32_t scratchGgtt = (fGgttBaseEntry + 5U) << kGgttPageShift;
-    const uint32_t lrcaGgtt    = (fGgttBaseEntry + 6U) << kGgttPageShift;
+    const uint32_t lrcaGgtt    = (fGgttBaseEntry + 8U) << kGgttPageShift; // Dedicated RCS0 LRCA
     const uint64_t pml4Phys    = fPpgtt.pml4PhysAddr();
 
     uint8_t *baseVa = static_cast<uint8_t *>(obj->cpuVirtAddr);
     uint32_t *ring     = reinterpret_cast<uint32_t *>(baseVa + 1U * kGgttPageSize);
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(baseVa + 5U * kGgttPageSize);
-    uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 7U * kGgttPageSize);
+    uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 9U * kGgttPageSize);
 
     scratch[0] = 0U;
     scratch[2] = 0U;
@@ -417,9 +417,9 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     ring[idx++] = 0U;
     ring[idx++] = kRcsMagic0;
 
-    // 2. Gen12 PIPE_CONTROL (6 DWORDS, len=4): CS Stall (bit 20) + Post-Sync Write Imm (bit 14) + GGTT (bit 2)
+    // 2. Gen12 PIPE_CONTROL (6 DWORDS, len=4): GGTT (bit 24) + CS Stall (bit 20) + Post-Sync Write Imm (bit 14)
     ring[idx++] = 0x7A000004U;
-    ring[idx++] = 0x00104004U;
+    ring[idx++] = 0x01104000U;
     ring[idx++] = scratchGgtt + 8U;
     ring[idx++] = 0U;
     ring[idx++] = kRcsMagic1;
