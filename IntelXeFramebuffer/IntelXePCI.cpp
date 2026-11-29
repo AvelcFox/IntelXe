@@ -299,6 +299,14 @@ bool IntelXePCI::start(IOService *provider) {
                 IOSleep(3000);
                 setScanoutVisible(false);
                 XE_LOG("Diagnostic test pattern auto-restored to macOS desktop after 3s");
+            } else {
+                // Initialization can fail after one or more managers have already
+                // become live. No scanout is active, so release them now while the
+                // MMIO/GGTT backend is still available; stop() only owns the active
+                // scanout teardown path.
+                fGopSurfMgr.shutdown();
+                fGopMemMgr.shutdown();
+                fGopGgtt.reset();
             }
         } else {
             setProperty("IntelXe-GopScanout-Failure", "rw_bar0_map_failed");
