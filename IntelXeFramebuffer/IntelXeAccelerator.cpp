@@ -63,10 +63,10 @@ IOReturn IntelXe2DContext::blitFill(IOAccelEvent *, uint32_t color, IOAccelResou
     auto *pci = IntelXePCI::sharedInstance();
     if (pci && rects && count > 0) {
         IntelXe::XeBlitRect r {};
-        r.x = 0;
-        r.y = 0;
-        r.width = 64;
-        r.height = 64;
+        r.x1 = 0;
+        r.y1 = 0;
+        r.x2 = 64;
+        r.y2 = 64;
         r.color = color;
         (void)pci->submitUserBlitBatch(&r, 1U, false);
     }
