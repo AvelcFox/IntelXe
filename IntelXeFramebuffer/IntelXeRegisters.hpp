@@ -169,7 +169,10 @@ constexpr uint32_t kBcs0RingTimestamp       = 0x22358;
 constexpr uint32_t kBcs0ExeclistSq0Lo       = 0x22510; // GEN11_BCS0_ELSQ0_LO
 constexpr uint32_t kBcs0ExeclistSq0Hi       = 0x22514; // GEN11_BCS0_ELSQ0_HI
 constexpr uint32_t kBcs0ExeclistCtrl        = 0x22550; // GEN11_BCS0_EL_CR
+constexpr uint32_t kBcs0ExeclistStatusLo    = 0x22234; // GEN8_BCS0_EXECLIST_STATUS_LO
+constexpr uint32_t kBcs0ExeclistStatusHi    = 0x22238; // GEN8_BCS0_EXECLIST_STATUS_HI
 constexpr uint32_t kRingMiModeIdleBit       = (1U << 9);
 constexpr uint32_t kRingModeRunListEnable   = (1U << 3);
+constexpr uint32_t kRingModeRunListSet      = 0x00080008U; // Masked bit 3 = 1
 
 } // namespace IntelXe::Regs

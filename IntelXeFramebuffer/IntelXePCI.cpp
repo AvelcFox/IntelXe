@@ -237,6 +237,9 @@ bool IntelXePCI::start(IOService *provider) {
                     setProperty("IntelXe-Cmd-HeadAfter", static_cast<uint64_t>(cmdRes.headAfter), 64);
                     setProperty("IntelXe-Cmd-BcsActhd", static_cast<uint64_t>(cmdRes.bcsActhd), 64);
                     setProperty("IntelXe-Cmd-BcsCtlAfter", static_cast<uint64_t>(cmdRes.bcsCtlAfter), 64);
+                    setProperty("IntelXe-Cmd-RingModeAfter", static_cast<uint64_t>(cmdRes.ringModeAfter), 64);
+                    setProperty("IntelXe-Cmd-ExeclistStatLo", static_cast<uint64_t>(cmdRes.execlistStatLo), 64);
+                    setProperty("IntelXe-Cmd-ExeclistStatHi", static_cast<uint64_t>(cmdRes.execlistStatHi), 64);
                     setProperty("IntelXe-Cmd-Scratch0", static_cast<uint64_t>(cmdRes.scratch0), 64);
                     setProperty("IntelXe-Cmd-Scratch1", static_cast<uint64_t>(cmdRes.scratch1), 64);
                     if (cmdRes.failureReason) {

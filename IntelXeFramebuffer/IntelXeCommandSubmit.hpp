@@ -17,6 +17,9 @@ struct BcsSubmitResult {
     uint32_t bcsActhd       = 0;
     uint32_t bcsCtlAfter    = 0;
     uint32_t bcsMiModeAfter = 0;
+    uint32_t ringModeAfter  = 0;
+    uint32_t execlistStatLo = 0;
+    uint32_t execlistStatHi = 0;
     uint32_t scratch0       = 0;
     uint32_t scratch1       = 0;
     const char *failureReason = nullptr;

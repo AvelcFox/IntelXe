@@ -36,14 +36,21 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
         outResult.failureReason = "hw_or_mem_not_ready";
         return false;
     }
-    if (ggttBaseEntry < 0x1000U || (ggttBaseEntry + 3U) > 0x10000U) {
+    static constexpr uint32_t kTotalPages = 6U;
+    if (ggttBaseEntry < 0x1000U || (ggttBaseEntry + kTotalPages) > 0x10000U) {
         outResult.failureReason = "invalid_ggtt_base";
         return false;
     }
 
-    // 1. Allocate 3 pages (12 KB): page 0 = HWSP, page 1 = Ring Buffer, page 2 = Scratch/Fence
+    // 1. Allocate 6 pages (24 KB):
+    //   Page 0: Global HWSP (BCS0_RING_HWS_PGA)
+    //   Page 1: Ring Buffer (4 KB)
+    //   Page 2: Scratch / Fence page
+    //   Page 3: LRCA Page 0 (PPHWSP, 4 KB)
+    //   Page 4: LRCA Page 1 (Gen12 BCS0 Register State Context, 4 KB)
+    //   Page 5: Empty 48-bit PPGTT PML4 root page
     uint32_t memId = 0;
-    if (!memMgr.allocate(3ULL * kGgttPageSize, kGgttPageSize,
+    if (!memMgr.allocate(static_cast<uint64_t>(kTotalPages) * kGgttPageSize, kGgttPageSize,
                          MemoryUsage::CommandBuffer,
                          MemFlags::CpuVisible | MemFlags::GpuVisible,
                          memId)) {
@@ -58,9 +65,13 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     }
     memset(obj->cpuVirtAddr, 0, static_cast<size_t>(obj->sizeBytes));
 
-    // 2. Map the 3 pages into GGTT (Uncached PAT=0, Valid=1)
-    for (uint32_t i = 0; i < 3U; ++i) {
+    // 2. Map all 6 pages into GGTT (Uncached PAT=0, Valid=1)
+    uint64_t pml4Phys = 0;
+    for (uint32_t i = 0; i < kTotalPages; ++i) {
         const uint64_t phys = memMgr.getPagePhysAddr(memId, i);
+        if (i == 5U) {
+            pml4Phys = phys;
+        }
         uint64_t pte = 0;
         if (phys == 0 ||
             !IntelXeGGTT::encodePte(phys, GgttCachePolicy::Uncached, true, pte) ||
@@ -75,7 +86,7 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
         }
     }
     if (!ggttBackend.flushTlb()) {
-        for (uint32_t i = 0; i < 3U; ++i) {
+        for (uint32_t i = 0; i < kTotalPages; ++i) {
             ggttBackend.writePte(ggttBaseEntry + i, 0ULL);
         }
         memMgr.release(memId);
@@ -86,27 +97,28 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     const uint32_t hwspGgtt    = (ggttBaseEntry + 0U) << kGgttPageShift;
     const uint32_t ringGgtt    = (ggttBaseEntry + 1U) << kGgttPageShift;
     const uint32_t scratchGgtt = (ggttBaseEntry + 2U) << kGgttPageShift;
+    const uint32_t lrcaGgtt    = (ggttBaseEntry + 3U) << kGgttPageShift; // PPHWSP + State
 
     uint8_t *baseVa = static_cast<uint8_t *>(obj->cpuVirtAddr);
-    uint32_t *ring  = reinterpret_cast<uint32_t *>(baseVa + kGgttPageSize);
+    uint32_t *ring     = reinterpret_cast<uint32_t *>(baseVa + 1U * kGgttPageSize);
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(baseVa + 2U * kGgttPageSize);
+    uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 4U * kGgttPageSize);
 
-    // 3. Build BCS0 command stream (all lengths 8-byte aligned)
+    // 3. Build BCS0 command stream in Ring Buffer (all lengths 8-byte aligned)
     uint32_t idx = 0;
 
     // 3a. MI_STORE_DATA_IMM (Gen12, Global GTT bit 22 = 1, 4 DWORDS: len = 2)
-    ring[idx++] = 0x10400002U; // (0x20 << 23) | (1 << 22) | 2
+    ring[idx++] = 0x10400002U;
     ring[idx++] = scratchGgtt;
     ring[idx++] = 0U;
     ring[idx++] = kFenceMagic0;
 
     // 3b. Optional 2D Blit: XY_COLOR_BLT (solid orange 400x200 rect at center of 1920x1080 FB)
     if (fbGgttOffset != 0 && fbGgttOffset <= 0xFFFFFFFFULL && fbStrideBytes >= 64U) {
-        // Gen8-Gen12 XY_COLOR_BLT: 7 DWORDS (len = 5), 32bpp RGBA write
-        ring[idx++] = 0x54300005U; // (2 << 29) | (0x50 << 22) | (3 << 20) | 5
-        ring[idx++] = 0x03F00000U | (fbStrideBytes & 0xFFFFU); // 32bpp | ROP 0xF0 (PATCOPY) | pitch
-        ring[idx++] = (440U << 16) | 760U;  // (y1 << 16) | x1
-        ring[idx++] = (640U << 16) | 1160U; // (y2 << 16) | x2
+        ring[idx++] = 0x54300005U; // XY_COLOR_BLT, 32bpp RGBA write, 7 DWORDS (len = 5)
+        ring[idx++] = 0x03F00000U | (fbStrideBytes & 0xFFFFU);
+        ring[idx++] = (440U << 16) | 760U;
+        ring[idx++] = (640U << 16) | 1160U;
         ring[idx++] = static_cast<uint32_t>(fbGgttOffset);
         ring[idx++] = 0U;
         ring[idx++] = 0x00FF8000U; // Bright Orange (XRGB8888)
@@ -114,7 +126,6 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     }
 
     // 3c. MI_FLUSH_DW (Gen12: post-sync write Immediate Data to GGTT, 4 DWORDS: len = 2)
-    // Opcode 0x26 << 23 = 0x13000000; bit 14 = Post-Sync Write Imm (0x4000); bit 2 of addr = GGTT
     ring[idx++] = 0x13004002U;
     ring[idx++] = (scratchGgtt + 4U) | (1U << 2); // bit 2 = Global GTT
     ring[idx++] = 0U;
@@ -126,13 +137,51 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     const uint32_t tailBytes = idx * 4U;
     outResult.tailWritten = tailBytes;
 
-    // Flush CPU cache so GPU sees all ring commands and zeroed scratch page in DRAM
+    // 4. Populate Gen12 BCS0 Register State Context (LRCA Page 1) per Linux i915 intel_lrc.c
+    uint32_t c = 0;
+    lrcState[c++] = 0x00000000U; // MI_NOOP
+    // MI_LOAD_REGISTER_IMM | MI_LRI_FORCE_POSTED (1<<12), 14 register pairs (len = 27 = 0x1B)
+    lrcState[c++] = 0x1100101BU;
+    lrcState[c++] = 0x22244U; lrcState[c++] = 0x00090009U; // CTX_CONTEXT_CONTROL (Inhibit Sync + Restore Inhibit)
+    lrcState[c++] = 0x22034U; lrcState[c++] = 0x00000000U; // RING_HEAD
+    lrcState[c++] = 0x22030U; lrcState[c++] = tailBytes;   // RING_TAIL
+    lrcState[c++] = 0x22038U; lrcState[c++] = ringGgtt;    // RING_BUFFER_START
+    lrcState[c++] = 0x2203CU; lrcState[c++] = 0x00000001U; // RING_BUFFER_CTL (4 KB, Enable)
+    lrcState[c++] = 0x22168U; lrcState[c++] = 0x00000000U; // RING_BBHEAD_UDW
+    lrcState[c++] = 0x22140U; lrcState[c++] = 0x00000000U; // RING_BBHEAD
+    lrcState[c++] = 0x22110U; lrcState[c++] = 0x00000010U; // RING_BBSTATE
+    lrcState[c++] = 0x2211CU; lrcState[c++] = 0x00000000U; // RING_SBBHEAD_UDW
+    lrcState[c++] = 0x22114U; lrcState[c++] = 0x00000000U; // RING_SBBHEAD
+    lrcState[c++] = 0x22118U; lrcState[c++] = 0x00000000U; // RING_SBBSTATE
+    lrcState[c++] = 0x221C0U; lrcState[c++] = 0x00000000U; // RING_BB_PER_CTX_PTR
+    lrcState[c++] = 0x221C4U; lrcState[c++] = 0x00000000U; // RING_INDIRECT_CTX
+    lrcState[c++] = 0x221C8U; lrcState[c++] = 0x00000000U; // RING_INDIRECT_CTX_OFFSET
+
+    lrcState[c++] = 0x00000000U; // MI_NOOP
+    lrcState[c++] = 0x00000000U; // MI_NOOP
+
+    // MI_LOAD_REGISTER_IMM | MI_LRI_FORCE_POSTED, 10 register pairs (len = 19 = 0x13)
+    lrcState[c++] = 0x11001013U;
+    lrcState[c++] = 0x223A8U; lrcState[c++] = 0x00000000U; // RING_CTX_TIMESTAMP
+    lrcState[c++] = 0x2228CU; lrcState[c++] = 0x00000000U; // PDP3_UDW
+    lrcState[c++] = 0x22288U; lrcState[c++] = 0x00000000U; // PDP3_LDW
+    lrcState[c++] = 0x22284U; lrcState[c++] = 0x00000000U; // PDP2_UDW
+    lrcState[c++] = 0x22280U; lrcState[c++] = 0x00000000U; // PDP2_LDW
+    lrcState[c++] = 0x2227CU; lrcState[c++] = 0x00000000U; // PDP1_UDW
+    lrcState[c++] = 0x22278U; lrcState[c++] = 0x00000000U; // PDP1_LDW
+    lrcState[c++] = 0x22274U; lrcState[c++] = static_cast<uint32_t>(pml4Phys >> 32); // PDP0_UDW
+    lrcState[c++] = 0x22270U; lrcState[c++] = static_cast<uint32_t>(pml4Phys & 0xFFFFFFFFULL); // PDP0_LDW
+    lrcState[c++] = 0x22094U; lrcState[c++] = 0x00000000U; // RING_NOPID
+
+    lrcState[c++] = 0x05000000U; // MI_BATCH_BUFFER_END
+
+    // Flush CPU cache so GPU sees LRCA, ring commands, zeroed scratch, and PML4 in DRAM
     memMgr.flushCpuCache(memId);
 
-    // 4. Acquire GT Forcewake and submit to BCS0 legacy ring
+    // 5. Acquire GT Forcewake, enable Gen12 Execlists, and submit LRCA via ELSQ0 + EL_CR
     const bool fwOk = IntelXeGT::acquireForcewake(mmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
     if (!fwOk) {
-        for (uint32_t i = 0; i < 3U; ++i) {
+        for (uint32_t i = 0; i < kTotalPages; ++i) {
             ggttBackend.writePte(ggttBaseEntry + i, 0ULL);
         }
         ggttBackend.flushTlb();
@@ -142,17 +191,25 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     }
 
     (void)mmio.read32(Regs::kBcs0RingHead, outResult.headBefore);
-
-    // Stop ring, set HWSP/HEAD/TAIL/START, enable 4 KB ring, write TAIL to kick GPU
-    (void)mmio.write32(Regs::kBcs0RingCtl, 0U);
     (void)mmio.write32(Regs::kBcs0RingHwsPga, hwspGgtt);
-    (void)mmio.write32(Regs::kBcs0RingHead, 0U);
-    (void)mmio.write32(Regs::kBcs0RingTail, 0U);
-    (void)mmio.write32(Regs::kBcs0RingStart, ringGgtt);
-    (void)mmio.write32(Regs::kBcs0RingCtl, 0x00000001U); // 4 KB ring (0 << 12) | Enable
-    outResult.submitted = mmio.write32(Regs::kBcs0RingTail, tailBytes);
+    (void)mmio.write32(Regs::kBcs0RingModeGen7, Regs::kRingModeRunListSet);
 
-    // 5. Poll for fence completion and RING_HEAD advancement
+    // Gen12 Context Descriptor:
+    //   bit 0     = Valid (1)
+    //   bits 4:3  = Addressing mode 3 (Legacy 64-bit PPGTT = 0x18)
+    //   bit 5     = L3/LLC coherent (0x20)
+    //   bit 8     = Privilege (0x100)
+    //   bits 31:12 = LRCA GGTT offset (PPHWSP)
+    //   bits 63:32 = SW Context ID (1)
+    const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
+    const uint32_t descHi = 0x00000001U;
+
+    const bool wLo = mmio.write32(Regs::kBcs0ExeclistSq0Lo, descLo);
+    const bool wHi = mmio.write32(Regs::kBcs0ExeclistSq0Hi, descHi);
+    const bool wCr = mmio.write32(Regs::kBcs0ExeclistCtrl, 0x00000001U);
+    outResult.submitted = (wLo && wHi && wCr);
+
+    // 6. Poll for fence completion and RING_HEAD advancement
     for (uint32_t i = 0; i < kPollTries; ++i) {
         invalidateCacheLine(scratch);
         const uint32_t s0 = scratch[0];
@@ -174,15 +231,16 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     (void)mmio.read32(Regs::kBcs0RingActhd, outResult.bcsActhd);
     (void)mmio.read32(Regs::kBcs0RingCtl, outResult.bcsCtlAfter);
     (void)mmio.read32(Regs::kBcs0RingMiMode, outResult.bcsMiModeAfter);
+    (void)mmio.read32(Regs::kBcs0RingModeGen7, outResult.ringModeAfter);
+    (void)mmio.read32(Regs::kBcs0ExeclistStatusLo, outResult.execlistStatLo);
+    (void)mmio.read32(Regs::kBcs0ExeclistStatusHi, outResult.execlistStatHi);
     outResult.headAdvanced = ((outResult.headAfter & 0x001FFFFCU) == tailBytes);
 
-    // 6. Stop BCS0 ring cleanly and release Forcewake
-    (void)mmio.write32(Regs::kBcs0RingCtl, 0U);
     (void)IntelXeGT::releaseForcewake(mmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
-    // Clean up GGTT PTEs and memory only if engine stopped/idle (safe lifetime protection)
+    // Clean up GGTT PTEs and memory only if engine finished/idle (safe lifetime protection)
     if (outResult.fenceOk || ((outResult.bcsMiModeAfter & Regs::kRingMiModeIdleBit) != 0U)) {
-        for (uint32_t i = 0; i < 3U; ++i) {
+        for (uint32_t i = 0; i < kTotalPages; ++i) {
             ggttBackend.writePte(ggttBaseEntry + i, 0ULL);
         }
         ggttBackend.flushTlb();
@@ -190,7 +248,7 @@ bool IntelXeCommandSubmit::runBcsSmokeTest(IMmioAccessor &mmio,
     }
 
     if (!outResult.fenceOk) {
-        outResult.failureReason = outResult.headAdvanced ? "head_ok_fence_mismatch" : "ring_timeout";
+        outResult.failureReason = outResult.headAdvanced ? "head_ok_fence_mismatch" : "execlist_timeout";
     }
     return outResult.fenceOk;
 }

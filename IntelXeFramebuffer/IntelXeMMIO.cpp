@@ -194,6 +194,8 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kBcs0RingMiMode:
         case Regs::kBcs0RingModeGen7:
         case Regs::kBcs0RingTimestamp:
+        case Regs::kBcs0ExeclistStatusLo:
+        case Regs::kBcs0ExeclistStatusHi:
             return true;
         default:
             return false;
@@ -232,12 +234,16 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         // Stage G: GT Forcewake
         case Regs::kForcewakeRenderGen9:
         case Regs::kForcewakeGtGen9:
-        // Stage H: BCS0 Ring Submission
+        // Stage H: BCS0 Ring & Gen12 Execlists Submission
         case Regs::kBcs0RingTail:
         case Regs::kBcs0RingHead:
         case Regs::kBcs0RingStart:
         case Regs::kBcs0RingCtl:
         case Regs::kBcs0RingHwsPga:
+        case Regs::kBcs0RingModeGen7:
+        case Regs::kBcs0ExeclistSq0Lo:
+        case Regs::kBcs0ExeclistSq0Hi:
+        case Regs::kBcs0ExeclistCtrl:
             return true;
         default:
             return false;
