@@ -113,6 +113,7 @@ private:
     uint32_t              fSubmitSeq       = 0;
     bool                  fDoubleBuffered  = false;
     bool                  fShowingBack     = false;
+    bool                  fGpuMayBeActive  = false;
     bool                  fInitialized     = false;
 };
 
