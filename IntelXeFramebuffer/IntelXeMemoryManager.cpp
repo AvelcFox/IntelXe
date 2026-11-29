@@ -131,8 +131,9 @@ bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, Mem
         options,
         static_cast<mach_vm_size_t>(alignedSize),
         0);
-    if (!desc) {
-        // Fallback to non-contiguous pages when contiguous RAM is fragmented (e.g. live kmutil load)
+    if (!desc && !(flags & MemFlags::Contiguous)) {
+        // Scatter/gather backing is allowed only for objects whose consumers map
+        // individual physical pages (for example, through PPGTT).
         desc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task,
             options & ~static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
@@ -151,7 +152,11 @@ bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, Mem
 
     IOByteCount segLen = 0;
     const IOPhysicalAddress segPhys = desc->getPhysicalSegment(0, &segLen);
-    if (segPhys == 0 || segLen < kGgttPageSize || !IntelXeGGTT::isValidPhysAddr(static_cast<uint64_t>(segPhys))) {
+    const IOByteCount requiredSegmentLength =
+        (flags & MemFlags::Contiguous) ? static_cast<IOByteCount>(alignedSize)
+                                       : static_cast<IOByteCount>(kGgttPageSize);
+    if (segPhys == 0 || segLen < requiredSegmentLength ||
+        !IntelXeGGTT::isValidPhysAddr(static_cast<uint64_t>(segPhys))) {
         desc->complete();
         desc->release();
         return false;
@@ -236,6 +241,11 @@ bool IntelXeMemoryManager::mapToGgtt(uint32_t id, GgttCachePolicy cache, uint64_
     }
     if (slot->obj.ggttMapped) {
         return true;
+    }
+    // mapContiguous() derives every GGTT PTE from the first physical address.
+    // Refuse scatter/gather objects rather than silently mapping unrelated pages.
+    if (!(slot->obj.flags & MemFlags::Contiguous)) {
+        return false;
     }
 
     GgttRange range {};
