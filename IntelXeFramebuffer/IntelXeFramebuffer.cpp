@@ -1,5 +1,6 @@
 #include "IntelXeFramebuffer.hpp"
 #include "IntelXePCI.hpp"
+#include "IntelXeRegisters.hpp"
 
 #include <IOKit/IOLib.h>
 #include <string.h>
@@ -41,6 +42,8 @@ void IntelXeFramebuffer::stop(IOService *provider) {
     fStopped = true;
     XE_FB_LOG("stop() enter");
     fControllerEnabled = false;
+    teardownVblTimer();
+    teardownHardwareCursor();
     if (fActiveSurfaceId != 0) {
         fSurfMgr.destroySurface(fActiveSurfaceId);
         fActiveSurfaceId = 0;
@@ -55,6 +58,8 @@ void IntelXeFramebuffer::stop(IOService *provider) {
 }
 
 void IntelXeFramebuffer::free() {
+    teardownVblTimer();
+    teardownHardwareCursor();
     if (fActiveSurfaceId != 0) {
         fSurfMgr.destroySurface(fActiveSurfaceId);
         fActiveSurfaceId = 0;
@@ -150,8 +155,12 @@ IOReturn IntelXeFramebuffer::enableController(void) {
     if (gopSurf && gopSurf->cpuPhysAddr != 0 && gopSurf->layout.surfaceSizeBytes > 0) {
         fUseGopScanoutBacking = true;
         setProperty("IntelXeFB-Backend", "GopScanoutGGTT");
+        setProperty("IntelXeFB-Stage", "F-LiveDesktop");
         setProperty("IntelXeFB-GopPhys", gopSurf->cpuPhysAddr, 64);
         setProperty("IntelXeFB-BytesPerRow", gopSurf->layout.strideBytes, 32);
+        setProperty("IOFBIntegrated", kOSBooleanTrue);
+        setProperty("IOFBMemorySize", gopSurf->layout.surfaceSizeBytes, 64);
+        setProperty("IOFBNeedsRefresh", kOSBooleanFalse);
     } else {
         fUseGopScanoutBacking = false;
         setProperty("IntelXeFB-Backend", "SoftwareBuffer");
@@ -159,6 +168,24 @@ IOReturn IntelXeFramebuffer::enableController(void) {
     }
     setProperty("IntelXeFB-Width", active->width, 32);
     setProperty("IntelXeFB-Height", active->height, 32);
+
+    // Stage F.2: Setup 60 Hz VBL timer on our WorkLoop (safe, no GT interrupt storm)
+    IOWorkLoop *wl = getWorkLoop();
+    if (wl && !fVblTimer) {
+        fVblTimer = IOTimerEventSource::timerEventSource(this, &IntelXeFramebuffer::vblTimerFired);
+        if (fVblTimer) {
+            if (wl->addEventSource(fVblTimer) != kIOReturnSuccess) {
+                fVblTimer->release();
+                fVblTimer = nullptr;
+            }
+        }
+    }
+
+    // Stage F.3: Initialize hardware cursor (64x64 ARGB8888) and backlight PWM state
+    if (fUseGopScanoutBacking) {
+        initHardwareCursor();
+        initBacklightState();
+    }
 
     fControllerEnabled = true;
     XE_FB_LOG("enableController() ready: %ux%u (%s)", active->width, active->height,
@@ -197,6 +224,15 @@ IODeviceMemory *IntelXeFramebuffer::getApertureRange(IOPixelAperture aperture) {
 }
 
 IODeviceMemory *IntelXeFramebuffer::getVRAMRange(void) {
+    if (fUseGopScanoutBacking && fProvider) {
+        const uint64_t bar2Phys = fProvider->bar2PhysAddr();
+        const uint64_t bar2Size = fProvider->bar2Size();
+        if (bar2Phys != 0 && bar2Size > 0) {
+            return IODeviceMemory::withRange(
+                static_cast<IOPhysicalAddress>(bar2Phys),
+                static_cast<IOPhysicalLength>(bar2Size));
+        }
+    }
     // SoftwareBuffer resides in system RAM, NOT dedicated VRAM.
     return nullptr;
 }
@@ -343,7 +379,7 @@ IOReturn IntelXeFramebuffer::getAttribute(IOSelect attribute, uintptr_t *value) 
     }
     switch (attribute) {
         case kIOHardwareCursorAttribute:
-            *value = 0; // Software cursor only
+            *value = fHwCursorReady ? 1U : 0U;
             return kIOReturnSuccess;
         case kIOPowerAttribute:
             *value = fPowerState;
@@ -358,8 +394,39 @@ IOReturn IntelXeFramebuffer::setAttribute(IOSelect attribute, uintptr_t value) {
         const UInt32 newState = static_cast<UInt32>(value);
         if (newState == 0 && fPowerState != 0) {
             handleEvent(kIOFBNotifyWillPowerOff, nullptr);
+            if (fVblTimer) {
+                fVblTimer->cancelTimeout();
+            }
+            if (fProvider && fProvider->mmio().isWritable()) {
+                if (fBacklightReady) {
+                    uint32_t curDuty = 0;
+                    if (fProvider->mmio().read32(IntelXe::Regs::kBxtBlcPwmDuty1, curDuty)) {
+                        fSavedPwmDuty = curDuty;
+                    }
+                }
+                if (fHwCursorReady) {
+                    fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlModeDisable);
+                    fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+                }
+            }
         } else if (newState != 0 && fPowerState == 0) {
+            if (fProvider && fProvider->mmio().isWritable()) {
+                if (fUseGopScanoutBacking) {
+                    const uint64_t ggttOff = fProvider->gopScanoutGgttOffset();
+                    if (ggttOff != IntelXe::kInvalidGgttOffset) {
+                        fProvider->mmio().write32(
+                            IntelXe::Regs::kPlaneSurfA,
+                            static_cast<uint32_t>(ggttOff) & IntelXe::Regs::kPlaneSurfAddrMask);
+                    }
+                }
+                if (fBacklightReady && fSavedPwmDuty > 0) {
+                    fProvider->mmio().write32(IntelXe::Regs::kBxtBlcPwmDuty1, fSavedPwmDuty);
+                }
+            }
             handleEvent(kIOFBNotifyDidPowerOn, nullptr);
+            if (fVblTimer && fVblIrq.enabled && !fStopped) {
+                fVblTimer->setTimeoutUS(16667U);
+            }
         }
         fPowerState = newState;
         return kIOReturnSuccess;
@@ -454,6 +521,9 @@ IOReturn IntelXeFramebuffer::registerForInterruptType(IOSelect interruptType,
 
 IOReturn IntelXeFramebuffer::unregisterInterrupt(void *interruptRef) {
     if (interruptRef == &fVblIrq) {
+        if (fVblTimer) {
+            fVblTimer->cancelTimeout();
+        }
         fVblIrq = {};
         return kIOReturnSuccess;
     }
@@ -467,6 +537,13 @@ IOReturn IntelXeFramebuffer::unregisterInterrupt(void *interruptRef) {
 IOReturn IntelXeFramebuffer::setInterruptState(void *interruptRef, UInt32 state) {
     if (interruptRef == &fVblIrq && fVblIrq.inUse) {
         fVblIrq.enabled = (state != 0);
+        if (fVblTimer) {
+            if (fVblIrq.enabled && !fStopped) {
+                fVblTimer->setTimeoutUS(16667U);
+            } else {
+                fVblTimer->cancelTimeout();
+            }
+        }
         return kIOReturnSuccess;
     }
     if (interruptRef == &fHpdIrq && fHpdIrq.inUse) {
@@ -474,4 +551,202 @@ IOReturn IntelXeFramebuffer::setInterruptState(void *interruptRef, UInt32 state)
         return kIOReturnSuccess;
     }
     return kIOReturnBadArgument;
+}
+
+void IntelXeFramebuffer::vblTimerFired(OSObject *owner, IOTimerEventSource *) {
+    auto *self = OSDynamicCast(IntelXeFramebuffer, owner);
+    if (self) {
+        self->handleVblTick();
+    }
+}
+
+void IntelXeFramebuffer::handleVblTick() {
+    if (fStopped || !fControllerEnabled || !fVblIrq.inUse || !fVblIrq.enabled) {
+        return;
+    }
+    ++fVblCount;
+    if (fVblIrq.proc) {
+        fVblIrq.proc(fVblIrq.target, fVblIrq.ref);
+    }
+    if (fVblTimer && fVblIrq.enabled && !fStopped) {
+        fVblTimer->setTimeoutUS(16667U);
+    }
+}
+
+void IntelXeFramebuffer::teardownVblTimer() {
+    if (fVblTimer) {
+        fVblTimer->cancelTimeout();
+        IOWorkLoop *wl = getWorkLoop();
+        if (wl) {
+            wl->removeEventSource(fVblTimer);
+        }
+        fVblTimer->release();
+        fVblTimer = nullptr;
+    }
+}
+
+void IntelXeFramebuffer::initBacklightState() {
+    if (!fProvider) {
+        return;
+    }
+    uint32_t ctl = 0, freq = 0, duty = 0;
+    if (fProvider->mmio().read32(IntelXe::Regs::kBxtBlcPwmCtl1, ctl) &&
+        fProvider->mmio().read32(IntelXe::Regs::kBxtBlcPwmFreq1, freq) &&
+        fProvider->mmio().read32(IntelXe::Regs::kBxtBlcPwmDuty1, duty) &&
+        freq > 0) {
+        fPwmFreq        = freq;
+        fSavedPwmDuty   = duty;
+        fBacklightReady = true;
+        setProperty("IntelXeFB-BacklightFreq", fPwmFreq, 32);
+        setProperty("IntelXeFB-BacklightDuty", fSavedPwmDuty, 32);
+        XE_FB_LOG("Backlight PWM detected: ctl=0x%08x freq=%u duty=%u", ctl, freq, duty);
+    }
+}
+
+bool IntelXeFramebuffer::initHardwareCursor() {
+    if (!fProvider || !fProvider->isGopScanoutActive() || !fProvider->mmio().isWritable()) {
+        return false;
+    }
+    static constexpr uint32_t kCursorBytes = 64U * 64U * 4U; // 16 KB = 4 pages
+    static constexpr uint32_t kCursorPages = 4U;
+
+    const uint32_t baseEntry = (fProvider->gopScanoutStartEntry() + fProvider->gopScanoutPageCount() + 3U) & ~3U;
+    if (baseEntry == 0 || (baseEntry + kCursorPages) > 0x10000U) {
+        return false;
+    }
+
+    auto &memMgr = fProvider->gopMemMgr();
+    auto &hwGgtt = fProvider->hwGgtt();
+    if (!memMgr.isInitialized() || !hwGgtt.isWritable()) {
+        return false;
+    }
+
+    uint32_t memId = 0;
+    if (!memMgr.allocate(kCursorBytes, IntelXe::kGgttPageSize,
+                         IntelXe::MemoryUsage::Surface,
+                         IntelXe::MemFlags::CpuVisible | IntelXe::MemFlags::GpuVisible,
+                         memId)) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < kCursorPages; ++i) {
+        const uint64_t phys = memMgr.getPagePhysAddr(memId, i);
+        uint64_t pte = 0;
+        if (phys == 0 ||
+            !IntelXe::IntelXeGGTT::encodePte(phys, IntelXe::GgttCachePolicy::Uncached, true, pte) ||
+            !hwGgtt.writePte(baseEntry + i, pte)) {
+            for (uint32_t j = 0; j < i; ++j) {
+                hwGgtt.writePte(baseEntry + j, 0ULL);
+            }
+            hwGgtt.flushTlb();
+            memMgr.release(memId);
+            return false;
+        }
+    }
+    hwGgtt.flushTlb();
+    memMgr.flushCpuCache(memId);
+
+    fCursorMemId      = memId;
+    fCursorGgttEntry  = baseEntry;
+    fCursorGgttOffset = baseEntry << IntelXe::kGgttPageShift;
+    fHwCursorReady    = true;
+    fCursorVisible    = false;
+
+    setProperty("IntelXeFB-HwCursorReady", kOSBooleanTrue);
+    setProperty("IntelXeFB-CursorGgttOffset", static_cast<uint64_t>(fCursorGgttOffset), 64);
+    XE_FB_LOG("Hardware cursor ready: GGTT=0x%08x", fCursorGgttOffset);
+    return true;
+}
+
+void IntelXeFramebuffer::teardownHardwareCursor() {
+    if (!fHwCursorReady) {
+        return;
+    }
+    if (fProvider) {
+        if (fProvider->mmio().isWritable()) {
+            fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlModeDisable);
+            fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+        }
+        if (fProvider->hwGgtt().isWritable() && fCursorGgttEntry != 0) {
+            for (uint32_t i = 0; i < 4U; ++i) {
+                fProvider->hwGgtt().writePte(fCursorGgttEntry + i, 0ULL);
+            }
+            fProvider->hwGgtt().flushTlb();
+        }
+        if (fCursorMemId != 0 && fProvider->gopMemMgr().isInitialized()) {
+            fProvider->gopMemMgr().release(fCursorMemId);
+        }
+    }
+    fCursorMemId      = 0;
+    fCursorGgttEntry  = 0;
+    fCursorGgttOffset = 0;
+    fHwCursorReady    = false;
+    fCursorVisible    = false;
+}
+
+IOReturn IntelXeFramebuffer::setCursorImage(void *cursorImage) {
+    if (!fHwCursorReady || !fProvider || fCursorMemId == 0 || !cursorImage) {
+        return kIOReturnUnsupported;
+    }
+    const auto *obj = fProvider->gopMemMgr().getObject(fCursorMemId);
+    if (!obj || !obj->cpuVirtAddr) {
+        return kIOReturnNotReady;
+    }
+
+    IOHardwareCursorDescriptor desc {};
+    desc.majorVersion              = kHardwareCursorDescriptorMajorVersion;
+    desc.minorVersion              = kHardwareCursorDescriptorMinorVersion;
+    desc.height                    = 64U;
+    desc.width                     = 64U;
+    desc.bitDepth                  = 32U;
+    desc.maskBitDepth              = 0U;
+    desc.numColors                 = 0U;
+    desc.colorEncodings            = nullptr;
+    desc.flags                     = 0U;
+    desc.supportedSpecialEncodings = 0U;
+
+    IOHardwareCursorInfo info {};
+    info.majorVersion       = kHardwareCursorInfoMajorVersion;
+    info.minorVersion       = kHardwareCursorInfoMinorVersion;
+    info.hardwareCursorData = static_cast<UInt8 *>(obj->cpuVirtAddr);
+
+    bzero(obj->cpuVirtAddr, static_cast<size_t>(obj->sizeBytes));
+    if (!convertCursorImage(cursorImage, &desc, &info)) {
+        return kIOReturnUnsupported;
+    }
+
+    fProvider->gopMemMgr().flushCpuCache(fCursorMemId);
+    if (fCursorVisible && fProvider->mmio().isWritable()) {
+        fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn IntelXeFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
+    if (!fHwCursorReady || !fProvider || !fProvider->mmio().isWritable()) {
+        return kIOReturnUnsupported;
+    }
+    fCursorVisible = visible;
+    if (!visible) {
+        fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlModeDisable);
+        fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+        return kIOReturnSuccess;
+    }
+
+    uint32_t pos = 0;
+    if (x < 0) {
+        pos |= IntelXe::Regs::kCurPosSignBit | (static_cast<uint32_t>(-x) & 0x0FFFU);
+    } else {
+        pos |= (static_cast<uint32_t>(x) & 0x0FFFU);
+    }
+    if (y < 0) {
+        pos |= (IntelXe::Regs::kCurPosSignBit << 16) | ((static_cast<uint32_t>(-y) & 0x0FFFU) << 16);
+    } else {
+        pos |= ((static_cast<uint32_t>(y) & 0x0FFFU) << 16);
+    }
+
+    fProvider->mmio().write32(IntelXe::Regs::kCurPosA, pos);
+    fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlMode64x64Argb);
+    fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+    return kIOReturnSuccess;
 }

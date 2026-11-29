@@ -112,7 +112,22 @@ constexpr uint32_t kEdpPsr2CtlA             = 0x60900; // EDP_PSR2_CTL(TRANSCODE
 constexpr uint32_t kEdpPsrEnable            = (1U << 31);
 
 // --- Display Engine Pipe A Interrupts ---
-constexpr uint32_t kGen8DePipeIirA      = 0x44408; // GEN8_DE_PIPE_IIR(PIPE_A)
+constexpr uint32_t kGen11GfxMstrIrq         = 0x190010; // GEN11_GFX_MSTR_IRQ
+constexpr uint32_t kGen11DisplayIntCtl      = 0x44200;  // GEN11_DISPLAY_INT_CTL
+constexpr uint32_t kGen8DePipeIsrA          = 0x44400;  // GEN8_DE_PIPE_ISR(PIPE_A)
+constexpr uint32_t kGen8DePipeImrA          = 0x44404;  // GEN8_DE_PIPE_IMR(PIPE_A)
+constexpr uint32_t kGen8DePipeIirA          = 0x44408;  // GEN8_DE_PIPE_IIR(PIPE_A)
+constexpr uint32_t kGen8DePipeIerA          = 0x4440C;  // GEN8_DE_PIPE_IER(PIPE_A)
+constexpr uint32_t kGen8PipeVblank          = (1U << 0);
+
+// --- Hardware Cursor Pipe A (Gen9..Gen12) ---
+constexpr uint32_t kCurCtlA                 = 0x70080;  // CURCNTR(PIPE_A)
+constexpr uint32_t kCurBaseA                = 0x70084;  // CURBASE(PIPE_A): GGTT addr [31:12]
+constexpr uint32_t kCurPosA                 = 0x70088;  // CURPOS(PIPE_A): [31]=Ysign, [27:16]=Y, [15]=Xsign, [11:0]=X
+constexpr uint32_t kCurCtlModeDisable       = 0x00U;
+constexpr uint32_t kCurCtlMode64x64Argb     = 0x27U;    // MCURSOR_MODE_64_ARGB_AX
+constexpr uint32_t kCurCtlNormalGamma       = (1U << 26); // MCURSOR_GAMMA_ENABLE (optional)
+constexpr uint32_t kCurPosSignBit           = (1U << 15);
 
 // --- GGTT TLB Flush (Gen6..Gen12) ---
 constexpr uint32_t kGfxFlshCntlGen6         = 0x101008; // GFX_FLSH_CNTL_GEN6

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <IOKit/graphics/IOFramebuffer.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOWorkLoop.h>
 #include "IntelXeDisplayEngine.hpp"
 #include "IntelXeDisplayBackend.hpp"
 #include "IntelXeGGTT.hpp"
@@ -54,7 +56,11 @@ public:
     IOReturn connectFlags(IOIndex connectIndex, IODisplayModeID displayMode,
                           IOOptionBits *flags) override;
 
-    // Interrupt registration (safe storage; no fake IRQ firing)
+    // Hardware cursor (Stage F.3)
+    IOReturn setCursorImage(void *cursorImage) override;
+    IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;
+
+    // Interrupt registration (Stage F.2 VBL)
     IOReturn registerForInterruptType(IOSelect interruptType, IOFBInterruptProc proc,
                                       OSObject *target, void *ref,
                                       void **interruptRef) override;
@@ -62,6 +68,13 @@ public:
     IOReturn setInterruptState(void *interruptRef, UInt32 state) override;
 
 private:
+    static void vblTimerFired(OSObject *owner, IOTimerEventSource *sender);
+    void handleVblTick();
+    bool initHardwareCursor();
+    void teardownHardwareCursor();
+    void initBacklightState();
+    void teardownVblTimer();
+
     IntelXePCI                       *fProvider = nullptr;
     IntelXe::IntelXeDisplayEngine     fEngine {};
     IntelXe::SoftwareDisplayBackend   fSoftBackend {};
@@ -76,6 +89,22 @@ private:
     uint8_t                           fEdidBlock0[IntelXe::kEdidBlockSize] {};
     bool                              fHasEdid = false;
     UInt32                            fPowerState = 1;
+
+    // Stage F.2: VBL timer source (60 Hz)
+    IOTimerEventSource               *fVblTimer = nullptr;
+    uint64_t                          fVblCount = 0;
+
+    // Stage F.3: Hardware cursor (64x64 ARGB8888 in GGTT)
+    uint32_t                          fCursorMemId      = 0;
+    uint32_t                          fCursorGgttEntry  = 0;
+    uint32_t                          fCursorGgttOffset = 0;
+    bool                              fHwCursorReady    = false;
+    bool                              fCursorVisible    = false;
+
+    // Stage F.3: Backlight PWM state
+    uint32_t                          fPwmFreq          = 0;
+    uint32_t                          fSavedPwmDuty     = 0;
+    bool                              fBacklightReady   = false;
 
     struct InterruptSlot {
         IOFBInterruptProc proc   = nullptr;

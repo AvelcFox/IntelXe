@@ -29,9 +29,18 @@ public:
     uint64_t gopScanoutGgttOffset() const {
         return fGopScanoutActive ? fGopScanout.result().newGgttOffset : IntelXe::kInvalidGgttOffset;
     }
+    uint32_t gopScanoutStartEntry() const {
+        return fGopScanoutActive ? fGopScanout.result().ggttStartEntry : 0U;
+    }
+    uint32_t gopScanoutPageCount() const {
+        return fGopScanoutActive ? fGopScanout.result().ggttPageCount : 0U;
+    }
     const IntelXe::SurfaceDesc *gopScanoutSurface() const {
         return fGopScanoutActive ? fGopSurfMgr.getSurface(fGopScanout.activeSurfaceId()) : nullptr;
     }
+    IntelXe::IntelXeMMIO &mmio() { return fMmio; }
+    IntelXe::IntelXeHardwareGgttBackend &hwGgtt() { return fHwGgtt; }
+    IntelXe::IntelXeMemoryManager &gopMemMgr() { return fGopMemMgr; }
 
 private:
     IOPCIDevice *fPciDevice = nullptr;
