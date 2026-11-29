@@ -3,6 +3,7 @@
 #include "IntelXeFramebuffer.hpp"
 #endif
 #include "IntelXeDisplayDiagnostics.hpp"
+#include "IntelXeGT.hpp"
 #include "IntelXeRegisters.hpp"
 #include "../Shared/IntelXeConstants.hpp"
 
@@ -195,6 +196,32 @@ bool IntelXePCI::start(IOService *provider) {
                 }
             } else {
                 setProperty("IntelXe-GopScanout-Failure", "memory_or_ggtt_init_failed");
+            }
+
+            // Stage G: GT Forcewake & Read-Only Engine Discovery (RCS0 / BCS0)
+            IntelXe::GtDiscoveryInfo gtInfo {};
+            if (IntelXe::IntelXeGT::probeGt(fMmio, gtInfo)) {
+                setProperty("IntelXe-GT-ForcewakeGtOk", gtInfo.forcewakeGtOk);
+                setProperty("IntelXe-GT-ForcewakeRenderOk", gtInfo.forcewakeRenderOk);
+                setProperty("IntelXe-GT-MirrorFuse3", static_cast<uint64_t>(gtInfo.mirrorFuse3), 64);
+                setProperty("IntelXe-GT-CoreStatus", static_cast<uint64_t>(gtInfo.gtCoreStatus), 64);
+                setProperty("IntelXe-GT-RcsClockTicking", gtInfo.rcsClockTicking);
+                setProperty("IntelXe-GT-RcsTimestampDelta", static_cast<uint64_t>(gtInfo.rcsTimestampDelta), 64);
+                setProperty("IntelXe-GT-BcsClockTicking", gtInfo.bcsClockTicking);
+                setProperty("IntelXe-GT-BcsTimestampDelta", static_cast<uint64_t>(gtInfo.bcsTimestampDelta), 64);
+                setProperty("IntelXe-GT-RcsMiMode", static_cast<uint64_t>(gtInfo.rcsMiMode), 64);
+                setProperty("IntelXe-GT-RcsRingMode", static_cast<uint64_t>(gtInfo.rcsRingMode), 64);
+                setProperty("IntelXe-GT-BcsMiMode", static_cast<uint64_t>(gtInfo.bcsMiMode), 64);
+                setProperty("IntelXe-GT-BcsRingMode", static_cast<uint64_t>(gtInfo.bcsRingMode), 64);
+                setProperty("IntelXe-GT-BcsIdle", gtInfo.bcsIdle);
+                setProperty("IntelXe-GT-BcsExeclists", gtInfo.bcsExeclistsMode);
+                XE_LOG("Stage G GT probe: fwGt=%d fwRender=%d fuse3=0x%08x rcsDelta=%u bcsDelta=%u bcsMode=0x%08x",
+                       gtInfo.forcewakeGtOk, gtInfo.forcewakeRenderOk, gtInfo.mirrorFuse3,
+                       gtInfo.rcsTimestampDelta, gtInfo.bcsTimestampDelta, gtInfo.bcsRingMode);
+            } else {
+                setProperty("IntelXe-GT-ForcewakeGtOk", false);
+                setProperty("IntelXe-GT-ForcewakeRenderOk", false);
+                XE_LOG("Stage G GT probe: Forcewake failed");
             }
         } else {
             setProperty("IntelXe-GopScanout-Failure", "rw_bar0_map_failed");

@@ -138,4 +138,38 @@ constexpr uint32_t kBxtBlcPwmCtl1       = 0xC8250; // BXT_BLC_PWM_CTL(0): bit 31
 constexpr uint32_t kBxtBlcPwmFreq1      = 0xC8254; // BXT_BLC_PWM_FREQ(0)
 constexpr uint32_t kBxtBlcPwmDuty1      = 0xC8258; // BXT_BLC_PWM_DUTY(0)
 
+// --- Stage G: Tiger Lake (Gen12) GT Forcewake & Engine Discovery ---
+constexpr uint32_t kForcewakeRenderGen9     = 0x0A278; // FORCEWAKE_RENDER_GEN9
+constexpr uint32_t kForcewakeAckRenderGen9  = 0x00D84; // FORCEWAKE_ACK_RENDER_GEN9
+constexpr uint32_t kForcewakeGtGen9         = 0x0A188; // FORCEWAKE_GT_GEN9 (Blitter/GT)
+constexpr uint32_t kForcewakeAckGtGen9      = 0x130044; // FORCEWAKE_ACK_GT_GEN9
+constexpr uint32_t kForcewakeKernelBit      = (1U << 0);
+constexpr uint32_t kForcewakeKernelSet      = 0x00010001U; // Mask bit 16 + Set bit 0
+constexpr uint32_t kForcewakeKernelClear    = 0x00010000U; // Mask bit 16 + Clear bit 0
+
+constexpr uint32_t kGen12MirrorFuse3        = 0x009118; // GEN12_MIRROR_FUSE3 (DSS/EU config)
+constexpr uint32_t kGen6GtCoreStatus        = 0x138060; // GEN6_GT_CORE_STATUS
+
+// RCS0 (Render Command Streamer, base 0x02000)
+constexpr uint32_t kRcs0RingHwsPga          = 0x02080;
+constexpr uint32_t kRcs0RingMiMode          = 0x0209C;
+constexpr uint32_t kRcs0RingModeGen7        = 0x0229C;
+constexpr uint32_t kRcs0RingTimestamp       = 0x02358;
+
+// BCS0 (Blitter Command Streamer, base 0x22000)
+constexpr uint32_t kBcs0RingTail            = 0x22030;
+constexpr uint32_t kBcs0RingHead            = 0x22034;
+constexpr uint32_t kBcs0RingStart           = 0x22038;
+constexpr uint32_t kBcs0RingCtl             = 0x2203C;
+constexpr uint32_t kBcs0RingActhd           = 0x22074;
+constexpr uint32_t kBcs0RingHwsPga          = 0x22080;
+constexpr uint32_t kBcs0RingMiMode          = 0x2209C; // bit 9 = IDLE (Gen8+: bit 9 is IDLE)
+constexpr uint32_t kBcs0RingModeGen7        = 0x2229C; // bit 3 = GFX_RUN_LIST_ENABLE
+constexpr uint32_t kBcs0RingTimestamp       = 0x22358;
+constexpr uint32_t kBcs0ExeclistSq0Lo       = 0x22510; // GEN11_BCS0_ELSQ0_LO
+constexpr uint32_t kBcs0ExeclistSq0Hi       = 0x22514; // GEN11_BCS0_ELSQ0_HI
+constexpr uint32_t kBcs0ExeclistCtrl        = 0x22550; // GEN11_BCS0_EL_CR
+constexpr uint32_t kRingMiModeIdleBit       = (1U << 9);
+constexpr uint32_t kRingModeRunListEnable   = (1U << 3);
+
 } // namespace IntelXe::Regs

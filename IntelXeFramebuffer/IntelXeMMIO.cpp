@@ -176,6 +176,24 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kBxtBlcPwmCtl1:
         case Regs::kBxtBlcPwmFreq1:
         case Regs::kBxtBlcPwmDuty1:
+        // Stage G: GT Forcewake & Engine Discovery (RCS0 / BCS0)
+        case Regs::kForcewakeAckRenderGen9:
+        case Regs::kForcewakeAckGtGen9:
+        case Regs::kGen12MirrorFuse3:
+        case Regs::kGen6GtCoreStatus:
+        case Regs::kRcs0RingHwsPga:
+        case Regs::kRcs0RingMiMode:
+        case Regs::kRcs0RingModeGen7:
+        case Regs::kRcs0RingTimestamp:
+        case Regs::kBcs0RingTail:
+        case Regs::kBcs0RingHead:
+        case Regs::kBcs0RingStart:
+        case Regs::kBcs0RingCtl:
+        case Regs::kBcs0RingActhd:
+        case Regs::kBcs0RingHwsPga:
+        case Regs::kBcs0RingMiMode:
+        case Regs::kBcs0RingModeGen7:
+        case Regs::kBcs0RingTimestamp:
             return true;
         default:
             return false;
@@ -211,6 +229,9 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         case Regs::kCurBaseA:
         case Regs::kCurPosA:
         case Regs::kBxtBlcPwmDuty1:
+        // Stage G: GT Forcewake
+        case Regs::kForcewakeRenderGen9:
+        case Regs::kForcewakeGtGen9:
             return true;
         default:
             return false;
