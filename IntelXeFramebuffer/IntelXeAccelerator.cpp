@@ -257,13 +257,30 @@ bool IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
             0x10000000ULL, 0x70000000ULL, 4096ULL, IORangeAllocator::kLocking);
         XE_ACCEL_LOG("GPU VA IORangeAllocator=%p [0x10000000..0x80000000]", fGpuVaAllocator);
     }
-    if (fAccelMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, nullptr)) {
-        if (fKernelPpgtt.initialize(&fAccelMemMgr)) {
-            setProperty("IntelXeAccel-PpgttPml4", fKernelPpgtt.pml4PhysAddr(), 64);
-            XE_ACCEL_LOG("Kernel 48-bit PPGTT initialized (PML4=0x%llx)",
-                         static_cast<unsigned long long>(fKernelPpgtt.pml4PhysAddr()));
-        }
+    if (!fGpuVaAllocator) {
+        XE_ACCEL_LOG("configureDevice() failed: GPU VA allocator allocation failed");
+        return false;
     }
+
+    if (!fAccelMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, nullptr)) {
+        XE_ACCEL_LOG("configureDevice() failed: GPU memory manager initialization failed");
+        fGpuVaAllocator->release();
+        fGpuVaAllocator = nullptr;
+        return false;
+    }
+
+    if (!fKernelPpgtt.initialize(&fAccelMemMgr)) {
+        XE_ACCEL_LOG("configureDevice() failed: kernel PPGTT initialization failed");
+        fKernelPpgtt.shutdown();
+        fAccelMemMgr.shutdown();
+        fGpuVaAllocator->release();
+        fGpuVaAllocator = nullptr;
+        return false;
+    }
+
+    setProperty("IntelXeAccel-PpgttPml4", fKernelPpgtt.pml4PhysAddr(), 64);
+    XE_ACCEL_LOG("Kernel 48-bit PPGTT initialized (PML4=0x%llx)",
+                 static_cast<unsigned long long>(fKernelPpgtt.pml4PhysAddr()));
     return true;
 }
 
