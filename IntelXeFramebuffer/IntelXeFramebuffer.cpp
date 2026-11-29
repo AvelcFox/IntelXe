@@ -658,6 +658,14 @@ bool IntelXeFramebuffer::initHardwareCursor() {
         return false;
     }
 
+    // Do not overwrite any existing GGTT entry, and do not treat read failures as free.
+    for (uint32_t i = 0; i < kCursorPages; ++i) {
+        uint64_t existingPte = 0;
+        if (!hwGgtt.readPte(baseEntry + i, existingPte) || existingPte != 0ULL) {
+            return false;
+        }
+    }
+
     uint32_t memId = 0;
     if (!memMgr.allocate(kCursorBytes, IntelXe::kGgttPageSize,
                          IntelXe::MemoryUsage::Surface,
@@ -666,22 +674,47 @@ bool IntelXeFramebuffer::initHardwareCursor() {
         return false;
     }
 
+    auto clearCursorRange = [&]() {
+        bool writesOk = true;
+        for (uint32_t i = 0; i < kCursorPages; ++i) {
+            if (!hwGgtt.writePte(baseEntry + i, 0ULL)) {
+                writesOk = false;
+            }
+        }
+        return writesOk && hwGgtt.flushTlb();
+    };
+
+    bool mapOk = true;
     for (uint32_t i = 0; i < kCursorPages; ++i) {
         const uint64_t phys = memMgr.getPagePhysAddr(memId, i);
         uint64_t pte = 0;
         if (phys == 0 ||
             !IntelXe::IntelXeGGTT::encodePte(phys, IntelXe::GgttCachePolicy::Uncached, true, pte) ||
             !hwGgtt.writePte(baseEntry + i, pte)) {
-            for (uint32_t j = 0; j < i; ++j) {
-                hwGgtt.writePte(baseEntry + j, 0ULL);
-            }
-            hwGgtt.flushTlb();
-            memMgr.release(memId);
-            return false;
+            mapOk = false;
+            break;
         }
     }
-    hwGgtt.flushTlb();
-    memMgr.flushCpuCache(memId);
+    if (mapOk) {
+        mapOk = hwGgtt.flushTlb();
+    }
+    if (!mapOk) {
+        if (!clearCursorRange()) {
+            XE_FB_LOG("WARNING: cursor GGTT rollback failed; pinning GPU backing memory");
+            memMgr.abandonAndPinAll();
+        } else {
+            memMgr.release(memId);
+        }
+        return false;
+    }
+    if (!memMgr.flushCpuCache(memId)) {
+        if (!clearCursorRange()) {
+            memMgr.abandonAndPinAll();
+        } else {
+            memMgr.release(memId);
+        }
+        return false;
+    }
 
     fCursorMemId      = memId;
     fCursorGgttEntry  = baseEntry;
@@ -699,21 +732,41 @@ void IntelXeFramebuffer::teardownHardwareCursor() {
     if (!fHwCursorReady) {
         return;
     }
-    if (fProvider) {
-        if (fProvider->mmio().isWritable()) {
-            fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlModeDisable);
-            fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
-        }
-        if (fProvider->hwGgtt().isWritable() && fCursorGgttEntry != 0) {
+
+    bool cleanupOk = (fProvider != nullptr);
+    if (fCursorVisible) {
+        uint32_t ctl = 0;
+        cleanupOk = cleanupOk && fProvider->mmio().isWritable() &&
+                    fProvider->mmio().write32(IntelXe::Regs::kCurCtlA,
+                                              IntelXe::Regs::kCurCtlModeDisable) &&
+                    fProvider->mmio().read32(IntelXe::Regs::kCurCtlA, ctl) &&
+                    ((ctl & 0x3FU) == IntelXe::Regs::kCurCtlModeDisable);
+    }
+
+    if (cleanupOk && fCursorGgttEntry != 0) {
+        auto &ggtt = fProvider->hwGgtt();
+        cleanupOk = ggtt.isWritable();
+        if (cleanupOk) {
             for (uint32_t i = 0; i < 4U; ++i) {
-                fProvider->hwGgtt().writePte(fCursorGgttEntry + i, 0ULL);
+                if (!ggtt.writePte(fCursorGgttEntry + i, 0ULL)) {
+                    cleanupOk = false;
+                }
             }
-            fProvider->hwGgtt().flushTlb();
-        }
-        if (fCursorMemId != 0 && fProvider->gopMemMgr().isInitialized()) {
-            fProvider->gopMemMgr().release(fCursorMemId);
+            if (!ggtt.flushTlb()) {
+                cleanupOk = false;
+            }
         }
     }
+
+    if (fProvider && fCursorMemId != 0 && fProvider->gopMemMgr().isInitialized()) {
+        if (cleanupOk) {
+            fProvider->gopMemMgr().release(fCursorMemId);
+        } else {
+            XE_FB_LOG("WARNING: cursor teardown unconfirmed; pinning GPU backing memory");
+            fProvider->gopMemMgr().abandonAndPinAll();
+        }
+    }
+
     fCursorMemId      = 0;
     fCursorGgttEntry  = 0;
     fCursorGgttOffset = 0;
