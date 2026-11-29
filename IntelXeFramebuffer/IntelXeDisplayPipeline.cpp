@@ -21,12 +21,15 @@ bool IntelXeHardwareDisplayOps::configurePipe(PipeId pipe, uint32_t width, uint3
     if (!isActivationEnabled() || pipe != PipeId::PipeA || width == 0 || height == 0) {
         return false;
     }
-    fMmio->read32(Regs::kPipeSrcSzA, fSavedPipeSrcSzA);
+    if (width > 0x2000U || height > 0x2000U ||
+        !fMmio->read32(Regs::kPipeSrcSzA, fSavedPipeSrcSzA)) {
+        return false;
+    }
     const uint32_t srcSz = ((width - 1U) << 16) | (height - 1U);
+    fModifiedMask |= kModPipe;
     if (!fMmio->write32(Regs::kPipeSrcSzA, srcSz)) {
         return false;
     }
-    fModifiedMask |= kModPipe;
     return true;
 }
 
@@ -35,10 +38,14 @@ bool IntelXeHardwareDisplayOps::configurePlane(PipeId pipe, const SurfaceDesc &s
     if (!isActivationEnabled() || pipe != PipeId::PipeA || !scanout.eligible) {
         return false;
     }
-    fMmio->read32(Regs::kPlaneStrideA, fSavedPlaneStrideA);
-    fMmio->read32(Regs::kPlaneSizeA, fSavedPlaneSizeA);
-    fMmio->read32(Regs::kPlaneCtlA, fSavedPlaneCtlA);
-    fMmio->read32(Regs::kPlaneSurfA, fSavedPlaneSurfA);
+    if (surf.layout.width == 0 || surf.layout.height == 0 ||
+        surf.layout.width > 0x2000U || surf.layout.height > 0x2000U ||
+        !fMmio->read32(Regs::kPlaneStrideA, fSavedPlaneStrideA) ||
+        !fMmio->read32(Regs::kPlaneSizeA, fSavedPlaneSizeA) ||
+        !fMmio->read32(Regs::kPlaneCtlA, fSavedPlaneCtlA) ||
+        !fMmio->read32(Regs::kPlaneSurfA, fSavedPlaneSurfA)) {
+        return false;
+    }
 
     fModifiedMask |= kModPlane;
     if (!fMmio->write32(Regs::kPlaneStrideA, scanout.planeStrideReg)) {
@@ -63,8 +70,10 @@ bool IntelXeHardwareDisplayOps::configureTranscoder(TranscoderId tc, const Displ
         mode.width == 0 || mode.height == 0) {
         return false;
     }
-    fMmio->read32(Regs::kTransDdiFuncCtlA, fSavedTransDdiFuncA);
-    fMmio->read32(Regs::kTransConfA, fSavedTransConfA);
+    if (!fMmio->read32(Regs::kTransDdiFuncCtlA, fSavedTransDdiFuncA) ||
+        !fMmio->read32(Regs::kTransConfA, fSavedTransConfA)) {
+        return false;
+    }
 
     fModifiedMask |= kModTranscoder;
     const uint32_t ddiFunc = Regs::kTransDdiFuncEnable | Regs::kTransDdiModeDpSst;
