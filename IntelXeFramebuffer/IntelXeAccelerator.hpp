@@ -1,6 +1,28 @@
 #pragma once
 
 #include "IOGraphicsAccelerator2.hpp"
+#include "IOAccel2Subclasses.hpp"
+
+class IntelXeGpuTask : public IOAccelTask {
+    OSDeclareDefaultStructors(IntelXeGpuTask)
+};
+
+class IntelXeSysMemory : public IOAccelSysMemory {
+    OSDeclareDefaultStructors(IntelXeSysMemory)
+};
+
+class IntelXeResource : public IOAccelResource2 {
+    OSDeclareDefaultStructors(IntelXeResource)
+
+public:
+    IOReturn rebuildPagingBuffer() override;
+    IOReturn getLevelOffset(uint8_t face, uint8_t level, int *outOffset) override;
+    IOReturn getBackingLevelOffset(uint8_t face, uint8_t level, int *outOffset) override;
+    void calculateIOSurfaceDeviceCacheVRAMBytes(uint64_t *a, uint64_t *b) override;
+    IOReturn addToAperture() override;
+    void removeFromAperture() override;
+    IOMemoryDescriptor *getApertureMemoryDescriptor(uint64_t *outOffset) override;
+};
 
 class IntelXeAccelerator : public IOGraphicsAccelerator2 {
     OSDeclareDefaultStructors(IntelXeAccelerator)
