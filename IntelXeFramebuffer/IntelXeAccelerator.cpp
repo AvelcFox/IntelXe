@@ -186,14 +186,22 @@ IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
     if (!fStampDesc) {
         fStampDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, kStampMemBytes, 0);
-        if (fStampDesc && fStampDesc->prepare() == kIOReturnSuccess) {
-            fStampAddr = fStampDesc->getBytesNoCopy();
-            if (fStampAddr) {
-                bzero(fStampAddr, kStampMemBytes);
+        if (fStampDesc) {
+            if (fStampDesc->prepare() == kIOReturnSuccess) {
+                fStampAddr = fStampDesc->getBytesNoCopy();
+                if (fStampAddr) {
+                    bzero(fStampAddr, kStampMemBytes);
+                } else {
+                    // A prepared descriptor without a kernel VA cannot back the
+                    // CPU-visible event stamps. Do not advertise it as usable.
+                    fStampDesc->complete();
+                    fStampDesc->release();
+                    fStampDesc = nullptr;
+                }
+            } else {
+                fStampDesc->release();
+                fStampDesc = nullptr;
             }
-        } else if (fStampDesc) {
-            fStampDesc->release();
-            fStampDesc = nullptr;
         }
     }
     if (outSize) {
