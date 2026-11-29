@@ -25,6 +25,7 @@ Target platform:
 | Stage D: Display Pipeline State Machine | `IntelXeDisplayPipeline.*` | Done (rollback verified) | `test_display_pipeline` | Not tested on physical macOS |
 | Stage E: First Hardware Scanout (SW/Opt-In) | `IntelXeAUX.*`, `IntelXeGGTT.*`, `IntelXeSurfaceManager.*`, `IntelXeDisplayPipeline.*` | Done (opt-in gated) | `test_hardware_scanout` (3/3) | Not tested on physical macOS |
 | Stage E.1: Hardware Activation Safety Audit | `IntelXeMMIO.*`, `IntelXeAUX.*`, `IntelXeGGTT.*`, `IntelXeDisplayPipeline.*`, `IntelXeFramebuffer.cpp` | Done (RW split, W1C, GOP reserve, fault latch, saved-state rollback) | `test_hardware_scanout`, `test_display_pipeline` | Not tested on physical macOS |
+| Stage E.2: Live Diag & GOP Scanout | `IntelXeDiag.kext`, `IntelXeGopScanout.*`, `IntelXePCI.cpp` | Done (minimal `PLANE_SURF_A` switch, PTE verify, safe restore) | `test_gop_scanout` (3/3) | **Level 3 RO confirmed on HP 87FE (Sequoia 15.8):** `8086:9a78`, `XRGB8888`, Linear, `1920x1080`, `stride=120`, `GOP_PTE0=0x7C800001`; opt-in scanout pending manual test |
 | IOFramebuffer & Software Backend | `IntelXeFramebuffer.*`, `IntelXeDisplayBackend.*`, `IntelXeFramebufferMemory.*` | Done | `test_framebuffer` (6/6), 387/387 KPI resolved | Not tested on physical macOS |
 
 ---

@@ -76,6 +76,7 @@ CPP_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGGTT.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeMemoryManager.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeSurfaceManager.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGopScanout.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayTopology.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDPCD.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePHY.cpp"
@@ -186,6 +187,12 @@ DIAG_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePowerWell.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePPS.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGGTT.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeMemoryManager.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeSurfaceManager.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeGopScanout.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayMode.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeEDID.cpp"
 )
 
 for src in "${DIAG_SOURCES[@]}"; do

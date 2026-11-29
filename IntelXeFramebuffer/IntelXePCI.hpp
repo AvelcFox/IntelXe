@@ -5,6 +5,7 @@
 #include "../Shared/IntelXeTypes.hpp"
 #include "IntelXeMMIO.hpp"
 #include "IntelXeDisplayDiagnostics.hpp"
+#include "IntelXeGopScanout.hpp"
 
 #ifndef INTELXE_DIAG_ONLY
 class IntelXeFramebuffer;
@@ -30,8 +31,14 @@ private:
     IntelXe::PciResourceInfo         fBar0 {};
     IntelXe::PciResourceInfo         fBar2 {};
     IntelXe::IntelXeMMIO             fMmio {};
-    IntelXe::DisplayEngineSnapshot   fDeSnap {};
-    IntelXe::DisplayHardwareSnapshot fHwSnap {};
+    IntelXe::DisplayEngineSnapshot     fDeSnap {};
+    IntelXe::DisplayHardwareSnapshot   fHwSnap {};
+    IntelXe::IntelXeHardwareGgttBackend fHwGgtt {};
+    IntelXe::IntelXeGGTT               fGopGgtt {};
+    IntelXe::IntelXeMemoryManager      fGopMemMgr {};
+    IntelXe::IntelXeSurfaceManager     fGopSurfMgr {};
+    IntelXe::IntelXeGopScanout         fGopScanout {};
+    bool                               fGopScanoutActive = false;
 #ifndef INTELXE_DIAG_ONLY
     IntelXeFramebuffer              *fFramebuffer = nullptr;
 #endif

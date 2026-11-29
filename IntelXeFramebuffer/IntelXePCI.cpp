@@ -156,6 +156,46 @@ bool IntelXePCI::start(IOService *provider) {
 #ifndef INTELXE_DIAG_ONLY
     publishFramebufferChild();
 #endif
+
+    // Opt-in First Hardware Scanout using active UEFI GOP pipeline (-intelxe_hw_scanout=1 or -intelxe_hw_scanout)
+    int hwScanoutOptIn = 0;
+    const bool hasOptIn = PE_parse_boot_argn(IntelXe::kBootArgHwScanout,
+                                             &hwScanoutOptIn, sizeof(hwScanoutOptIn));
+    if (hasOptIn && hwScanoutOptIn == 1) {
+        XE_LOG("Opt-in %s active: preparing GOP-preserving diagnostic scanout",
+               IntelXe::kBootArgHwScanout);
+        fMmio.setHardwareWritesEnabled(true);
+        if (fMmio.enableWritableBar0(fPciDevice)) {
+            fHwGgtt.attachMmio(&fMmio);
+            fHwGgtt.setHardwareEnabled(true);
+            if (fGopGgtt.initialize(IntelXe::kGgttMaxApertureBytes,
+                                    32ULL * 1024ULL * 1024ULL,
+                                    IntelXe::kExpectedGmadrSize, &fHwGgtt) &&
+                fGopMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, &fGopGgtt) &&
+                fGopSurfMgr.initialize(&fGopMemMgr)) {
+                fGopScanoutActive = fGopScanout.activateDiagnosticScanout(
+                    fMmio, fHwGgtt, fGopMemMgr, fGopSurfMgr);
+                const auto &res = fGopScanout.result();
+                setProperty("IntelXe-GopScanout-Active", fGopScanoutActive);
+                setProperty("IntelXe-GopScanout-GgttOffset", res.newGgttOffset, 64);
+                setProperty("IntelXe-GopScanout-PostCheck", res.postCheckOk);
+                if (res.failureReason) {
+                    setProperty("IntelXe-GopScanout-Failure", res.failureReason);
+                    XE_LOG("GOP diagnostic scanout failed: %s", res.failureReason);
+                } else {
+                    XE_LOG("GOP diagnostic scanout active: PLANE_SURF_A=0x%llx",
+                           static_cast<unsigned long long>(res.newGgttOffset));
+                }
+            } else {
+                setProperty("IntelXe-GopScanout-Failure", "memory_or_ggtt_init_failed");
+            }
+        } else {
+            setProperty("IntelXe-GopScanout-Failure", "rw_bar0_map_failed");
+        }
+    } else {
+        setProperty("IntelXe-GopScanout-Active", false);
+    }
+
     XE_LOG("AUX transport: Disabled");
     XE_LOG("start() completed successfully (diagnostics ready)");
     return true;
@@ -198,6 +238,18 @@ void IntelXePCI::publishFramebufferChild() {
 
 void IntelXePCI::stop(IOService *provider) {
     XE_LOG("stop() enter; releasing MMIO and PCI resources");
+    if (fGopScanoutActive) {
+        if (fGopScanout.restoreAndCleanup(fMmio, fHwGgtt, fGopSurfMgr)) {
+            fGopSurfMgr.shutdown();
+            fGopMemMgr.shutdown();
+            fGopGgtt.reset();
+        } else {
+            XE_LOG("WARNING: PLANE_SURF_A restore unconfirmed; keeping surface/GGTT pinned");
+        }
+        fGopScanoutActive = false;
+    }
+    fHwGgtt.setHardwareEnabled(false);
+    fMmio.setHardwareWritesEnabled(false);
 #ifndef INTELXE_DIAG_ONLY
     if (fFramebuffer) {
         fFramebuffer->stop(this);
