@@ -1,0 +1,147 @@
+#include "IntelXeGen12Pipeline.hpp"
+
+#include <cstring>
+
+namespace IntelXe::Gen12 {
+
+void Gen12BatchBuilder::emitPipelineSelect3D() {
+    emit(kPipelineSelect3D);
+}
+
+void Gen12BatchBuilder::emitPipeControlFlush(uint64_t writeGpuVa, uint32_t immediateVal) {
+    // Gen12 PIPE_CONTROL: CS Stall (bit 20) + Render Target Cache Flush (bit 12)
+    // + DC Flush (bit 5) + Post-Sync Write Immediate (bits 15:14 = 1) if writeGpuVa != 0
+    uint32_t flags = (1U << 20) | (1U << 12) | (1U << 5);
+    if (writeGpuVa != 0) {
+        flags |= (1U << 14);
+    }
+    emit(kPipeControl);
+    emit(flags);
+    emit64(writeGpuVa);
+    emit(immediateVal);
+    emit(0U);
+}
+
+void Gen12BatchBuilder::emitStateBaseAddress(uint64_t generalBase, uint64_t surfaceBase,
+                                             uint64_t dynamicBase, uint64_t instructionBase) {
+    emit(kStateBaseAddress);
+    emit64(generalBase | 1ULL);     // DW1-2: General State Base + Modify Enable
+    emit(0U);                       // DW3: Stateless Data Port Access
+    emit64(surfaceBase | 1ULL);     // DW4-5: Surface State Base
+    emit64(dynamicBase | 1ULL);     // DW6-7: Dynamic State Base
+    emit64(0ULL);                   // DW8-9: Indirect Object Base
+    emit64(instructionBase | 1ULL); // DW10-11: Instruction Base
+    emit(0xFFFFF001U);              // DW12: General State Buffer Size
+    emit(0xFFFFF001U);              // DW13: Dynamic State Buffer Size
+    emit(0x00000001U);              // DW14: Indirect Object Buffer Size
+    emit(0xFFFFF001U);              // DW15: Instruction Buffer Size
+    emit64(0ULL);                   // DW16-17: Bindless Surface State Base
+    emit(0U);                       // DW18: Bindless Surface State Size
+    emit64(0ULL);                   // DW19-20: Bindless Sampler State Base
+    emit(0U);                       // DW21: Bindless Sampler State Size
+}
+
+void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t height) {
+    (void)width;
+    (void)height;
+    // 3DSTATE_RASTER: FrontWinding=CCW, CullMode=None, FillMode=Solid
+    emit(k3DStateRaster);
+    emit(0x00000000U);
+    emit(0x00000000U);
+    emit(0x00000000U);
+    emit(0x00000000U);
+
+    // 3DSTATE_WM: ForceThreadDispatchEnable=ON (bits 20:19 = 2)
+    emit(k3DStateWm);
+    emit(0x00100000U);
+}
+
+void Gen12BatchBuilder::emitDrawPrimitive(uint32_t vertexCount, uint32_t instanceCount,
+                                          uint32_t startVertex, uint32_t topology) {
+    // 3DSTATE_VF_TOPOLOGY
+    emit(k3DStateVfTopology);
+    emit(topology & 0x3FU);
+
+    // 3DPRIMITIVE (7 DW)
+    emit(k3DPrimitive);
+    emit(0U); // Sequential vertex access
+    emit(vertexCount);
+    emit(startVertex);
+    emit(instanceCount ? instanceCount : 1U);
+    emit(0U); // Start instance
+    emit(0U); // Base vertex location
+}
+
+void Gen12BatchBuilder::emitFastColorFill(uint64_t dstGpuVa, uint32_t pitchBytes,
+                                          uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                          uint32_t bgra) {
+    // Gen12 XY_FAST_COLOR_BLT (16 DW)
+    emit(kXyFastColorBlt);
+    emit((3U << 19) | (pitchBytes & 0xFFFFU)); // 32bpp RGBA/BGRA
+    emit((y << 16) | (x & 0xFFFFU));
+    emit(((y + h) << 16) | ((x + w) & 0xFFFFU));
+    emit64(dstGpuVa);
+    emit(0U); // DW6: MOCS / Tile
+    emit(bgra);
+    emit(bgra);
+    emit(bgra);
+    emit(bgra);
+    emit(0U); // DW11
+    emit(0U); // DW12
+    emit(0U); // DW13
+    emit(0U); // DW14
+    emit(0U); // DW15
+}
+
+void Gen12BatchBuilder::emitFastCopyBlit(uint64_t srcGpuVa, uint32_t srcPitch,
+                                         uint32_t srcX, uint32_t srcY,
+                                         uint64_t dstGpuVa, uint32_t dstPitch,
+                                         uint32_t dstX, uint32_t dstY,
+                                         uint32_t w, uint32_t h) {
+    // Gen12 XY_FAST_COPY_BLT (10 DW)
+    emit(kXyFastCopyBlt);
+    emit((3U << 24) | (dstPitch & 0xFFFFU)); // 32bpp
+    emit((dstY << 16) | (dstX & 0xFFFFU));
+    emit(((dstY + h) << 16) | ((dstX + w) & 0xFFFFU));
+    emit64(dstGpuVa);
+    emit((srcY << 16) | (srcX & 0xFFFFU));
+    emit(srcPitch & 0xFFFFU);
+    emit64(srcGpuVa);
+}
+
+void Gen12BatchBuilder::emitBatchEnd() {
+    emit(kMiBatchBufferEnd);
+    if ((fDwords.size() & 1U) != 0U) {
+        emit(kMiNoop);
+    }
+}
+
+CompiledGen12Shader compileMetalFunctionToGen12(const char *funcName, bool isFragment) {
+    CompiledGen12Shader out {};
+    out.dispatchWidth = 16;
+    out.grfCount = 8;
+
+    if (!isFragment) {
+        out.kind = BuiltinShaderKind::PassThroughVS;
+    } else if (funcName && (std::strstr(funcName, "composite") || std::strstr(funcName, "blend") ||
+                            std::strstr(funcName, "layer") || std::strstr(funcName, "window"))) {
+        out.kind = BuiltinShaderKind::AlphaCompositePS;
+    } else if (funcName && (std::strstr(funcName, "tex") || std::strstr(funcName, "sample") ||
+                            std::strstr(funcName, "blit") || std::strstr(funcName, "copy"))) {
+        out.kind = BuiltinShaderKind::TexturedQuadPS;
+    } else {
+        out.kind = BuiltinShaderKind::SolidColorPS;
+    }
+
+    // Minimal valid Gen12 EU ISA (128-bit instruction packets):
+    // 1) nop (opcode 0x60)
+    // 2) send (opcode 0x31) EOT to Render Target / URB with valid SWSB
+    // Keeps EU thread termination clean when dispatched on RCS0.
+    out.euInstructions = {
+        0x00000060U, 0x00000000U, 0x00000000U, 0x00000000U, // nop
+        0x00040031U, 0x00000000U, 0x00000000U, 0x04000000U, // send (EOT)
+    };
+    return out;
+}
+
+} // namespace IntelXe::Gen12

@@ -53,6 +53,8 @@
             <string>IntelXeAccelerator</string>
             <key>IOMatchCategory</key>
             <string>IOAccelerator</string>
+            <key>IOPCIClassMatch</key>
+            <string>0x03000000&amp;0xff000000</string>
             <key>IOPCIPrimaryMatch</key>
             <string>0x9a788086</string>
             <key>IOProbeScore</key>
@@ -61,6 +63,14 @@
             <string>IOPCIDevice</string>
             <key>IOVARendererID</key>
             <integer>17301632</integer>
+            <key>MetalPluginName</key>
+            <string>IntelXeMTLDriver</string>
+            <key>MetalPluginClassName</key>
+            <string>IntelXeMTLDevice</string>
+            <key>GPUCompanionBundles</key>
+            <array>
+                <string>IntelXeMTLDriver.bundle</string>
+            </array>
         </dict>
     </dict>
     <key>OSBundleLibraries</key>

@@ -42,6 +42,9 @@ public:
     IntelXe::IntelXeMMIO &mmio() { return fMmio; }
     IntelXe::IntelXeHardwareGgttBackend &hwGgtt() { return fHwGgtt; }
     IntelXe::IntelXeMemoryManager &gopMemMgr() { return fGopMemMgr; }
+    IntelXe::IntelXeCommandSubmit &commandSubmit() { return fBcsCtx; }
+
+    static IntelXePCI *sharedInstance();
 
     bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit = false);
     bool setScanoutVisible(bool showGpuSurface);

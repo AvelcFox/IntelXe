@@ -5,6 +5,8 @@
 #include "IntelXeMemoryManager.hpp"
 #include "IntelXePPGTT.hpp"
 
+#include <IOKit/IORangeAllocator.h>
+
 class IntelXeGpuTask : public IOAccelTask {
     OSDeclareDefaultStructors(IntelXeGpuTask)
 };
@@ -94,10 +96,16 @@ public:
     IOAccelResource2 *newResource() override;
     IOAccelMemoryMap *newMemoryMap() override;
 
+    void *stampMemory() const { return fStampAddr; }
+    uint32_t stampMemorySize() const { return fStampAddr ? 4096U : 0U; }
+    IntelXe::IntelXePPGTT &kernelPpgtt() { return fKernelPpgtt; }
+    static IntelXeAccelerator *sharedInstance();
+
 private:
     IOPCIDevice                  *fPciDevice = nullptr;
     IOBufferMemoryDescriptor     *fStampDesc = nullptr;
     void                         *fStampAddr = nullptr;
+    IORangeAllocator             *fGpuVaAllocator = nullptr;
     IntelXe::IntelXeMemoryManager fAccelMemMgr {};
     IntelXe::IntelXePPGTT         fKernelPpgtt {};
 };

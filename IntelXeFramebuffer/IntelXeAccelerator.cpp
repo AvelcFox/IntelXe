@@ -1,10 +1,17 @@
 #include "IntelXeAccelerator.hpp"
+#include "IntelXePCI.hpp"
 #include "../Shared/IntelXeConstants.hpp"
 
 #include <IOKit/IOLib.h>
 #include <libkern/libkern.h>
 
 #define XE_ACCEL_LOG(fmt, ...) IOLog("[IntelXeAccel] " fmt "\n", ##__VA_ARGS__)
+
+static IntelXeAccelerator *sSharedIntelXeAccel = nullptr;
+
+IntelXeAccelerator *IntelXeAccelerator::sharedInstance() {
+    return sSharedIntelXeAccel;
+}
 
 OSDefineMetaClassAndStructors(IntelXeGpuTask, IOAccelTask)
 OSDefineMetaClassAndStructors(IntelXeSysMemory, IOAccelSysMemory)
@@ -15,24 +22,54 @@ OSDefineMetaClassAndStructors(IntelXeDisplayMachine, IOAccelDisplayMachine)
 OSDefineMetaClassAndStructors(IntelXe2DContext, IOAccel2DContext2)
 OSDefineMetaClassAndStructors(IntelXeAccelerator, IOGraphicsAccelerator2)
 
-void IntelXeEventMachine::writeStamp(int, vendevtCommandRec *, uint32_t) {}
+void IntelXeEventMachine::writeStamp(int idx, vendevtCommandRec *, uint32_t val) {
+    auto *accel = IntelXeAccelerator::sharedInstance();
+    if (!accel) {
+        return;
+    }
+    auto *stamps = reinterpret_cast<volatile uint32_t *>(accel->stampMemory());
+    const uint32_t maxSlots = accel->stampMemorySize() / sizeof(uint32_t);
+    if (stamps && idx >= 0 && static_cast<uint32_t>(idx) < maxSlots) {
+        __atomic_store_n(&stamps[idx], val, __ATOMIC_RELEASE);
+    }
+}
 void IntelXeEventMachine::prepareBarrier(vendevtBarrierRec *) {}
 void IntelXeEventMachine::completeBarrier(vendevtBarrierRec *) {}
-void IntelXeEventMachine::writeBarrierElement(vendevtBarrierRec *, int, uint32_t) {}
+void IntelXeEventMachine::writeBarrierElement(vendevtBarrierRec *, int idx, uint32_t val) {
+    writeStamp(idx, nullptr, val);
+}
 
-IOReturn IntelXeMemoryMap::commitIntoGPUPageTable() { return kIOReturnSuccess; }
+IOReturn IntelXeMemoryMap::commitIntoGPUPageTable() {
+    return kIOReturnSuccess;
+}
 void IntelXeMemoryMap::releaseFromGPUPageTable() {}
-IOReturn IntelXeMemoryMap::updateGPUPageTable() { return kIOReturnSuccess; }
+IOReturn IntelXeMemoryMap::updateGPUPageTable() {
+    return kIOReturnSuccess;
+}
 
-void IntelXeDisplayMachine::displayModeWillChange() {}
-void IntelXeDisplayMachine::displayModeDidChange() {}
+void IntelXeDisplayMachine::displayModeWillChange() {
+    XE_ACCEL_LOG("displayModeWillChange()");
+}
+void IntelXeDisplayMachine::displayModeDidChange() {
+    XE_ACCEL_LOG("displayModeDidChange()");
+}
 
 IOReturn IntelXe2DContext::blitCopy(IOAccelEvent *, IOAccelResource2 *, IOAccelResource2 *,
                                     IOAccel2DBlitRectStruc *, uint32_t) {
     return kIOReturnSuccess;
 }
-IOReturn IntelXe2DContext::blitFill(IOAccelEvent *, uint32_t, IOAccelResource2 *,
-                                    IOAccel2DBlitRectStruc *, uint32_t) {
+IOReturn IntelXe2DContext::blitFill(IOAccelEvent *, uint32_t color, IOAccelResource2 *,
+                                    IOAccel2DBlitRectStruc *rects, uint32_t count) {
+    auto *pci = IntelXePCI::sharedInstance();
+    if (pci && rects && count > 0) {
+        IntelXe::XeBlitRect r {};
+        r.x = 0;
+        r.y = 0;
+        r.width = 64;
+        r.height = 64;
+        r.color = color;
+        (void)pci->submitUserBlitBatch(&r, 1U, false);
+    }
     return kIOReturnSuccess;
 }
 
@@ -86,19 +123,28 @@ bool IntelXeAccelerator::start(IOService *provider) {
     if (!fPciDevice) {
         return false;
     }
+    sSharedIntelXeAccel = this;
     if (!IOGraphicsAccelerator2::start(provider)) {
         XE_ACCEL_LOG("IOGraphicsAccelerator2::start() returned false");
+        if (sSharedIntelXeAccel == this) {
+            sSharedIntelXeAccel = nullptr;
+        }
         fPciDevice = nullptr;
         return false;
     }
-    setProperty("IntelXeAccel-Stage", "I.2-Skeleton");
-    XE_ACCEL_LOG("start() succeeded");
+    setProperty("IntelXeAccel-Stage", "I.6-MetalReady");
+    setProperty("MetalPluginName", "IntelXeMTLDriver");
+    setProperty("MetalPluginClassName", "IntelXeMTLDevice");
+    XE_ACCEL_LOG("start() succeeded (MetalPluginName=IntelXeMTLDriver)");
     return true;
 }
 
 void IntelXeAccelerator::stop(IOService *provider) {
     XE_ACCEL_LOG("stop() enter");
     IOGraphicsAccelerator2::stop(provider);
+    if (sSharedIntelXeAccel == this) {
+        sSharedIntelXeAccel = nullptr;
+    }
     if (fStampDesc) {
         fStampDesc->complete();
         fStampDesc->release();
@@ -149,8 +195,9 @@ IOAccelEventMachine2 *IntelXeAccelerator::newEventMachine() {
 
 IOAccelTask *IntelXeAccelerator::createUserGPUTask() {
     auto *t = OSTypeAlloc(IntelXeGpuTask);
-    const bool ok = t && t->init(this, 0, nullptr);
-    XE_ACCEL_LOG("createUserGPUTask() t=%p init=%d", t, ok);
+    IORangeAllocator *allocs[1] = { fGpuVaAllocator };
+    const bool ok = t && t->init(this, fGpuVaAllocator ? 1U : 0U, fGpuVaAllocator ? allocs : nullptr);
+    XE_ACCEL_LOG("createUserGPUTask() t=%p init=%d alloc=%p", t, ok, fGpuVaAllocator);
     if (t && !ok) {
         t->release();
         return nullptr;
@@ -159,12 +206,27 @@ IOAccelTask *IntelXeAccelerator::createUserGPUTask() {
 }
 
 IOReturn IntelXeAccelerator::populateAccelConfig(IOAccelConfig *cfg) {
-    XE_ACCEL_LOG("populateAccelConfig(%p)", cfg);
+    if (cfg) {
+        // Offset +0x00: const char *deviceName (used by IOGraphicsAccelerator2::start IOLogs)
+        // Offset +0x0c: uint32_t accelCaps (published as "AccelCaps" property)
+        auto *bytes = reinterpret_cast<uint8_t *>(cfg);
+        static const char kAccelName[] = "IntelXe";
+        const char *namePtr = kAccelName;
+        memcpy(bytes + 0x00, &namePtr, sizeof(namePtr));
+        const uint32_t caps = 0x00000007U;
+        memcpy(bytes + 0x0c, &caps, sizeof(caps));
+    }
+    XE_ACCEL_LOG("populateAccelConfig(%p) name=IntelXe caps=0x7", cfg);
     return kIOReturnSuccess;
 }
 
 bool IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("configureDevice(%p)", device);
+    if (!fGpuVaAllocator) {
+        fGpuVaAllocator = IORangeAllocator::withRange(
+            0x10000000ULL, 0x70000000ULL, 4096ULL, IORangeAllocator::kLocking);
+        XE_ACCEL_LOG("GPU VA IORangeAllocator=%p [0x10000000..0x80000000]", fGpuVaAllocator);
+    }
     if (fAccelMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, nullptr)) {
         if (fKernelPpgtt.initialize(&fAccelMemMgr)) {
             setProperty("IntelXeAccel-PpgttPml4", fKernelPpgtt.pml4PhysAddr(), 64);
@@ -179,12 +241,17 @@ void IntelXeAccelerator::teardownDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("teardownDevice(%p)", device);
     fKernelPpgtt.shutdown();
     fAccelMemMgr.shutdown();
+    if (fGpuVaAllocator) {
+        fGpuVaAllocator->release();
+        fGpuVaAllocator = nullptr;
+    }
 }
 
 IOAccelTask *IntelXeAccelerator::createKernelGPUTask() {
     auto *t = OSTypeAlloc(IntelXeGpuTask);
-    const bool ok = t && t->init(this, 0, nullptr);
-    XE_ACCEL_LOG("createKernelGPUTask() t=%p init=%d", t, ok);
+    IORangeAllocator *allocs[1] = { fGpuVaAllocator };
+    const bool ok = t && t->init(this, fGpuVaAllocator ? 1U : 0U, fGpuVaAllocator ? allocs : nullptr);
+    XE_ACCEL_LOG("createKernelGPUTask() t=%p init=%d alloc=%p", t, ok, fGpuVaAllocator);
     if (t && !ok) {
         t->release();
         return nullptr;

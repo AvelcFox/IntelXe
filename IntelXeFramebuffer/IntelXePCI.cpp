@@ -16,6 +16,12 @@
 
 OSDefineMetaClassAndStructors(IntelXePCI, IOService)
 
+static IntelXePCI *sSharedIntelXePCI = nullptr;
+
+IntelXePCI *IntelXePCI::sharedInstance() {
+    return sSharedIntelXePCI;
+}
+
 bool IntelXePCI::init(OSDictionary *dictionary) {
     if (!IOService::init(dictionary)) {
         return false;
@@ -75,6 +81,7 @@ bool IntelXePCI::start(IOService *provider) {
         return false;
     }
     fPciOpen = true;
+    sSharedIntelXePCI = this;
 
     // Read-only identification & BAR inspection (no MMIO writes, no GPU reset)
     if (!readGpuIdentity() || !inspectPciBars()) {
@@ -352,6 +359,9 @@ bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {
 
 void IntelXePCI::stop(IOService *provider) {
     XE_LOG("stop() enter; releasing MMIO and PCI resources");
+    if (sSharedIntelXePCI == this) {
+        sSharedIntelXePCI = nullptr;
+    }
     fBcsCtx.shutdown();
     if (fGopScanoutActive) {
         if (fGopScanout.restoreAndCleanup(fMmio, fHwGgtt, fGopSurfMgr)) {

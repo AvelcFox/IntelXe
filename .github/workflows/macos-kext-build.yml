@@ -181,6 +181,21 @@ jobs:
           wc -l build/ioaccel2-symbols.txt
           head -n 60 build/ioaccel2-symbols.txt
 
+      - name: 8d. Build IntelXeMTLDriver.bundle (Stage J.1 Metal userspace plugin)
+        if: success()
+        run: |
+          mkdir -p build/IntelXeMTLDriver.bundle/Contents/MacOS
+          cp IntelXeMTLDriver/Info.plist build/IntelXeMTLDriver.bundle/Contents/Info.plist
+          clang++ -target x86_64-apple-macosx15.0 -std=c++17 -O2 -Wall -Wextra \
+            -bundle -fobjc-arc \
+            -Wl,-undefined,dynamic_lookup \
+            IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
+            IntelXeMTLDriver/IntelXeMTLDevice.mm \
+            -framework Foundation -framework Metal -framework IOKit -framework IOSurface \
+            -o build/IntelXeMTLDriver.bundle/Contents/MacOS/IntelXeMTLDriver
+          codesign --force --deep --sign - build/IntelXeMTLDriver.bundle
+          file build/IntelXeMTLDriver.bundle/Contents/MacOS/IntelXeMTLDriver
+
       - name: 9. Upload KEXT & audit artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -189,6 +204,7 @@ jobs:
           retention-days: 14
           path: |
             build/IntelXeFramebuffer.kext/
+            build/IntelXeMTLDriver.bundle/
             build/IntelXeDiag.kext/
             build/IntelXeTriangleApp
             build/ioaccel2-symbols.txt
