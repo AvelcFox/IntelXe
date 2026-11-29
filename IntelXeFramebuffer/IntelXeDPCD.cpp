@@ -210,12 +210,18 @@ void IntelXeLinkTraining::extractAdjustRequests(const uint8_t adj[2], uint8_t la
         const uint8_t shift   = (i % 2U) * 4U;
         outSwing[i]   = (byteVal >> shift) & 0x03U;
         outPreEmph[i] = (byteVal >> (shift + 2U)) & 0x03U;
+        // DP requires voltage swing + pre-emphasis to remain <= 3.
+        // Sink requests can encode combinations outside that transmitter limit.
+        if (static_cast<uint8_t>(outSwing[i] + outPreEmph[i]) > 3U) {
+            outPreEmph[i] = static_cast<uint8_t>(3U - outSwing[i]);
+        }
     }
 }
 
 LinkTrainingResult IntelXeLinkTraining::run(IAuxTransport &aux, const LinkTrainingConfig &cfg) {
     LinkTrainingResult res {};
-    if (cfg.laneCount != 1U && cfg.laneCount != 2U && cfg.laneCount != 4U) {
+    if ((cfg.laneCount != 1U && cfg.laneCount != 2U && cfg.laneCount != 4U) ||
+        !isValidSwingPreEmph(cfg.initialSwing, cfg.initialPreEmph)) {
         res.state         = LinkTrainingState::Failed;
         res.lastAuxStatus = AuxStatus::InvalidArg;
         return res;
