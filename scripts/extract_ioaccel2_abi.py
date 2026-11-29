@@ -28,6 +28,7 @@ def main():
     ncmds, sizeofcmds, cur = parse_macho_header(data, 0)
     top_segs = []
     target_off = None
+    icl_off = None
 
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<II", data, cur)
@@ -41,6 +42,9 @@ def main():
             if eid == "com.apple.iokit.IOAcceleratorFamily2":
                 target_off = fileoff
                 print(f"Found IOAcceleratorFamily2 at fileoff=0x{fileoff:x} vmaddr=0x{vmaddr:x}")
+            elif eid == "com.apple.driver.AppleIntelICLGraphics":
+                icl_off = fileoff
+                print(f"Found AppleIntelICLGraphics at fileoff=0x{fileoff:x} vmaddr=0x{vmaddr:x}")
         cur += cmdsize
 
     if target_off is None:
@@ -77,6 +81,8 @@ def main():
 
     load_symtab(0)
     load_symtab(target_off)
+    if icl_off is not None:
+        load_symtab(icl_off)
     print(f"Loaded {len(sym_to_addr)} relevant symbols")
 
     # Find __ZTV22IOGraphicsAccelerator2
