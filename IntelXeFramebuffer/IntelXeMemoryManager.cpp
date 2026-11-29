@@ -75,16 +75,33 @@ void IntelXeMemoryManager::shutdown() {
 }
 
 void IntelXeMemoryManager::destroySlot(Slot &slot) {
-    if (slot.obj.ggttMapped && fGgtt && fGgtt->isInitialized()) {
-        fGgtt->unmapAndFree(slot.obj.ggttAllocId);
+    bool backingMustStayPinned = false;
+    if (slot.obj.ggttMapped) {
+        if (!fGgtt || !fGgtt->isInitialized() ||
+            !fGgtt->unmapAndFree(slot.obj.ggttAllocId)) {
+            // The GPU may still have a live translation to this backing memory.
+            // Do not return these pages to the VM allocator.
+            backingMustStayPinned = true;
+#ifdef KERNEL
+            XE_MM_LOG("WARNING: GGTT cleanup failed for object %u; leaking its prepared descriptor to pin pages",
+                      slot.obj.id);
+#endif
+        }
     }
 
 #ifdef KERNEL
     if (slot.descriptor) {
-        slot.descriptor->complete();
-        slot.descriptor->release();
-        slot.descriptor = nullptr;
+        if (backingMustStayPinned) {
+            // Intentionally drop the handle without complete()/release().
+            slot.descriptor = nullptr;
+        } else {
+            slot.descriptor->complete();
+            slot.descriptor->release();
+            slot.descriptor = nullptr;
+        }
     }
+#else
+    (void)backingMustStayPinned;
 #endif
 
     if (fAllocatedBytes >= slot.obj.sizeBytes) {
@@ -272,14 +289,20 @@ bool IntelXeMemoryManager::mapToGgtt(uint32_t id, GgttCachePolicy cache, uint64_
     if (!fGgtt->allocateRange(slot->obj.sizeBytes, alignBytes, range)) {
         return false;
     }
-    if (!fGgtt->mapContiguous(range.allocId, slot->obj.cpuPhysAddr, cache)) {
-        fGgtt->unmapAndFree(range.allocId);
-        return false;
-    }
 
+    // Publish ownership to the memory object before the first PTE write so a
+    // failed/partial map can still be cleaned up by release()/shutdown().
     slot->obj.ggttOffset  = range.ggttOffset;
     slot->obj.ggttAllocId = range.allocId;
     slot->obj.ggttMapped  = true;
+    if (!fGgtt->mapContiguous(range.allocId, slot->obj.cpuPhysAddr, cache)) {
+        if (fGgtt->unmapAndFree(range.allocId)) {
+            slot->obj.ggttOffset  = kInvalidGgttOffset;
+            slot->obj.ggttAllocId = 0;
+            slot->obj.ggttMapped  = false;
+        }
+        return false;
+    }
     return true;
 }
 
@@ -292,11 +315,14 @@ bool IntelXeMemoryManager::unmapFromGgtt(uint32_t id) {
         return false;
     }
 
-    const bool ok = fGgtt->unmapAndFree(slot->obj.ggttAllocId);
+    if (!fGgtt->unmapAndFree(slot->obj.ggttAllocId)) {
+        // Keep ownership metadata intact so release()/shutdown() can retry.
+        return false;
+    }
     slot->obj.ggttOffset  = kInvalidGgttOffset;
     slot->obj.ggttAllocId = 0;
     slot->obj.ggttMapped  = false;
-    return ok;
+    return true;
 }
 
 const GpuMemoryObject *IntelXeMemoryManager::getObject(uint32_t id) const {
