@@ -177,19 +177,9 @@ jobs:
       - name: 8c. Dump IOAcceleratorFamily2 ABI symbols (Stage I.1 research)
         if: success()
         run: |
-          {
-            echo "=== IOAcceleratorFamily2 Info.plist ==="
-            cat /System/Library/Extensions/IOAcceleratorFamily2.kext/Contents/Info.plist 2>/dev/null || true
-            echo "=== IOAcceleratorFamily2 exported symbols ==="
-            IOACCEL_BIN="/System/Library/Extensions/IOAcceleratorFamily2.kext/Contents/MacOS/IOAcceleratorFamily2"
-            if [ -f "${IOACCEL_BIN}" ]; then
-              nm -gU "${IOACCEL_BIN}" | grep -E "IOGraphicsAccelerator2|IOAccelShared2|IOAccelContext2|IOAccelSurface2|IOAccelResource2|IOAccelDisplayPipe2|IOAccelCommandQueue" || true
-            else
-              echo "Binary not standalone; dumping via kmutil inspect:"
-              kmutil inspect -V release --bundle-identifier com.apple.iokit.IOAcceleratorFamily2 2>&1 || true
-            fi
-          } > build/ioaccel2-symbols.txt
+          python3 scripts/extract_ioaccel2_abi.py /System/Library/KernelCollections/SystemKernelExtensions.kc > build/ioaccel2-symbols.txt 2>&1 || true
           wc -l build/ioaccel2-symbols.txt
+          head -n 60 build/ioaccel2-symbols.txt
 
       - name: 9. Upload KEXT & audit artifacts
         if: always()
