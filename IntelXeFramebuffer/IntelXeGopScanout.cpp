@@ -155,7 +155,6 @@ bool IntelXeGopScanout::mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t sta
 
         const DecodedGgttPte dec = IntelXeGGTT::decodePte(actualPte);
         if (!dec.valid || dec.physAddr != pagePhys || dec.patIndex != 0 || dec.hasReservedSet) {
-            rollbackPtes(ggttBackend, startEntry, pageCount);
             return false;
         }
     }
