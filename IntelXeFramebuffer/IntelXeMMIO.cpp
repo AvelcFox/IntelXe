@@ -232,6 +232,12 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         // Stage G: GT Forcewake
         case Regs::kForcewakeRenderGen9:
         case Regs::kForcewakeGtGen9:
+        // Stage H: BCS0 Ring Submission
+        case Regs::kBcs0RingTail:
+        case Regs::kBcs0RingHead:
+        case Regs::kBcs0RingStart:
+        case Regs::kBcs0RingCtl:
+        case Regs::kBcs0RingHwsPga:
             return true;
         default:
             return false;

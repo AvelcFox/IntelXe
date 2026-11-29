@@ -4,6 +4,7 @@
 #endif
 #include "IntelXeDisplayDiagnostics.hpp"
 #include "IntelXeGT.hpp"
+#include "IntelXeCommandSubmit.hpp"
 #include "IntelXeRegisters.hpp"
 #include "../Shared/IntelXeConstants.hpp"
 
@@ -218,6 +219,33 @@ bool IntelXePCI::start(IOService *provider) {
                 XE_LOG("Stage G GT probe: fwGt=%d fwRender=%d fuse3=0x%08x rcsDelta=%u bcsDelta=%u bcsMode=0x%08x",
                        gtInfo.forcewakeGtOk, gtInfo.forcewakeRenderOk, gtInfo.mirrorFuse3,
                        gtInfo.rcsTimestampDelta, gtInfo.bcsTimestampDelta, gtInfo.bcsRingMode);
+
+                // Stage H: Minimal BCS0 Ring Buffer Command Submission smoke test
+                if (gtInfo.forcewakeGtOk && gtInfo.bcsIdle && fGopScanoutActive && fGopMemMgr.isInitialized()) {
+                    const uint32_t cmdBaseEntry =
+                        (fGopScanout.result().ggttStartEntry + fGopScanout.result().ggttPageCount + 16U) & ~3U;
+                    const IntelXe::SurfaceDesc *gopSurf = fGopSurfMgr.getSurface(fGopScanout.activeSurfaceId());
+                    const uint32_t fbStride = gopSurf ? gopSurf->layout.strideBytes : 7680U;
+                    IntelXe::BcsSubmitResult cmdRes {};
+                    const bool cmdOk = IntelXe::IntelXeCommandSubmit::runBcsSmokeTest(
+                        fMmio, fHwGgtt, fGopMemMgr, cmdBaseEntry,
+                        fGopScanout.result().newGgttOffset, fbStride, cmdRes);
+                    setProperty("IntelXe-Cmd-FenceOk", cmdOk);
+                    setProperty("IntelXe-Cmd-Submitted", cmdRes.submitted);
+                    setProperty("IntelXe-Cmd-HeadAdvanced", cmdRes.headAdvanced);
+                    setProperty("IntelXe-Cmd-TailWritten", static_cast<uint64_t>(cmdRes.tailWritten), 64);
+                    setProperty("IntelXe-Cmd-HeadAfter", static_cast<uint64_t>(cmdRes.headAfter), 64);
+                    setProperty("IntelXe-Cmd-BcsActhd", static_cast<uint64_t>(cmdRes.bcsActhd), 64);
+                    setProperty("IntelXe-Cmd-BcsCtlAfter", static_cast<uint64_t>(cmdRes.bcsCtlAfter), 64);
+                    setProperty("IntelXe-Cmd-Scratch0", static_cast<uint64_t>(cmdRes.scratch0), 64);
+                    setProperty("IntelXe-Cmd-Scratch1", static_cast<uint64_t>(cmdRes.scratch1), 64);
+                    if (cmdRes.failureReason) {
+                        setProperty("IntelXe-Cmd-Failure", cmdRes.failureReason);
+                    }
+                    XE_LOG("Stage H BCS0 submit: ok=%d head=0x%x/0x%x s0=0x%08x s1=0x%08x acthd=0x%08x",
+                           cmdOk, cmdRes.headAfter, cmdRes.tailWritten,
+                           cmdRes.scratch0, cmdRes.scratch1, cmdRes.bcsActhd);
+                }
             } else {
                 setProperty("IntelXe-GT-ForcewakeGtOk", false);
                 setProperty("IntelXe-GT-ForcewakeRenderOk", false);
