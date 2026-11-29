@@ -92,21 +92,58 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         return kIOReturnError;
     }
 
-    // Attempt EDID via backend (returns AuxStatus::Disabled for Software/read-only stage)
+    // Attempt EDID via backend; if AUX is disabled, synthesize a valid 1920x1080@60Hz eDP EDID 1.3
+    // (148.50 MHz pixel clock, 344x193 mm 15.6" panel) so WindowServer sees real 60 Hz timings.
     const IntelXe::AuxStatus auxSt = fSoftBackend.readEdidBlock(0, fEdidBlock0);
     if (auxSt == IntelXe::AuxStatus::Ok &&
         fEngine.configureFromEdid(fEdidBlock0, sizeof(fEdidBlock0))) {
         fHasEdid = true;
-        XE_FB_LOG("enableController(): Configured mode table from EDID");
+        XE_FB_LOG("enableController(): Configured mode table from live EDID");
     } else {
-        fHasEdid = false;
-        if (!fEngine.configureFromProbedSnapshot()) {
-            XE_FB_LOG("enableController(): No valid display mode from EDID or UEFI snapshot");
-            fSoftBackend.shutdown();
-            return kIOReturnUnsupported;
+        static constexpr uint8_t kSyntheticEdid1080p60[128] = {
+            0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, // Header
+            0x26, 0xCD, 0x78, 0x9A, 0x01, 0x00, 0x00, 0x00, // Manufacturer "IXE", Product 0x9A78
+            0x01, 0x20,                                     // Week 1, Year 2022
+            0x01, 0x04,                                     // EDID 1.4
+            0x95, 0x22, 0x13, 0x78, 0x02,                   // Digital 6bpc eDP, 34x19 cm (15.6"), gamma 2.2
+            0xEE, 0x95, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54, // Chromaticity
+            0x00, 0x00, 0x00,                               // Established timings
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, // Standard timings (unused)
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+            // Detailed Timing Descriptor #1: 1920x1080 @ 60.00 Hz (148.50 MHz)
+            // Pixel clock = 14850 (0x3A02), HActive=1920 (0x780), HBlank=280 (0x118)
+            // VActive=1080 (0x438), VBlank=45 (0x02D), HSyncOff=88, HSyncW=44, VSyncOff=4, VSyncW=5
+            0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40,
+            0x58, 0x2C, 0x45, 0x00, 0x58, 0xC1, 0x10, 0x00,
+            0x00, 0x1E,
+            // Descriptor #2: Monitor Name "IntelXe eDP"
+            0x00, 0x00, 0x00, 0xFC, 0x00, 'I', 'n', 't', 'e', 'l', 'X', 'e', ' ', 'e', 'D', 'P', '\n', ' ',
+            // Descriptor #3 & #4: Dummy
+            0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00 // Extension count = 0, checksum filled below
+        };
+        memcpy(fEdidBlock0, kSyntheticEdid1080p60, sizeof(fEdidBlock0));
+        uint8_t sum = 0;
+        for (size_t i = 0; i < 127U; ++i) {
+            sum = static_cast<uint8_t>(sum + fEdidBlock0[i]);
         }
-        XE_FB_LOG("enableController(): Configured mode from UEFI snapshot (AUX status=%u)",
-                  static_cast<unsigned>(auxSt));
+        fEdidBlock0[127] = static_cast<uint8_t>(256U - sum);
+
+        if (fEngine.configureFromEdid(fEdidBlock0, sizeof(fEdidBlock0))) {
+            fHasEdid = true;
+            setProperty("IODisplayEDID", fEdidBlock0, sizeof(fEdidBlock0));
+            XE_FB_LOG("enableController(): Configured 1920x1080@60Hz from synthetic eDP EDID");
+        } else {
+            fHasEdid = false;
+            if (!fEngine.configureFromProbedSnapshot()) {
+                XE_FB_LOG("enableController(): No valid display mode from EDID or UEFI snapshot");
+                fSoftBackend.shutdown();
+                return kIOReturnUnsupported;
+            }
+            XE_FB_LOG("enableController(): Configured mode from UEFI snapshot (AUX status=%u)",
+                      static_cast<unsigned>(auxSt));
+        }
     }
 
     const IntelXe::DisplayModeDesc *active = fEngine.activeMode();
