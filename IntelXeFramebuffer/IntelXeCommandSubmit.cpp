@@ -193,10 +193,10 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
 }
 
 void IntelXeCommandSubmit::shutdown() {
-    bool cleanupOk = true;
+    bool cleanupOk = !fGpuMayBeActive;
     const bool hasBackMapping = fDoubleBuffered && fBackGgttEntry != 0;
     const bool hasContextMapping = fInitialized && fGgttBaseEntry != 0;
-    if (hasBackMapping || hasContextMapping) {
+    if (cleanupOk && (hasBackMapping || hasContextMapping)) {
         if (!fGgtt || !fGgtt->isWritable()) {
             cleanupOk = false;
         } else {
@@ -399,6 +399,9 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     const bool wLo = fMmio->write32(Regs::kBcs0ExeclistSq0Lo, descLo);
     const bool wHi = fMmio->write32(Regs::kBcs0ExeclistSq0Hi, descHi);
     const bool wCr = fMmio->write32(Regs::kBcs0ExeclistCtrl, 0x00000001U);
+    if (wCr) {
+        fGpuMayBeActive = true;
+    }
     localRes.submitted = (wLo && wHi && wCr);
 
     for (uint32_t i = 0; i < kPollTries; ++i) {
@@ -445,7 +448,9 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
         }
     }
 
-    if (!localRes.fenceOk) {
+    if (localRes.fenceOk) {
+        fGpuMayBeActive = false;
+    } else {
         localRes.failureReason = localRes.headAdvanced ? "head_ok_fence_mismatch" : "execlist_timeout";
     }
     if (outResult) {
@@ -557,6 +562,9 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     const bool wLo = fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
     const bool wHi = fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
     const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
+    if (wCr) {
+        fGpuMayBeActive = true;
+    }
     outResult.submitted = (wLo && wHi && wCr);
 
     for (uint32_t i = 0; i < kPollTries; ++i) {
@@ -583,7 +591,9 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
-    if (!outResult.fenceOk) {
+    if (outResult.fenceOk) {
+        fGpuMayBeActive = false;
+    } else {
         outResult.failureReason = outResult.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
     }
     return outResult.fenceOk;
