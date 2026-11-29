@@ -377,3 +377,127 @@ private:
 };
 
 static_assert(sizeof(IOAccelDisplayMachine) == 376U, "IOAccelDisplayMachine size must match macOS 15 (0x178)");
+
+// ============================================================================
+// IOAccelSubmitter2, IOAccelContext2 & IOAccel2DContext2 (sizeof = 4264 / 4352)
+// ============================================================================
+#include <IOKit/IOUserClient.h>
+
+class IOAccelEventFence;
+struct IOAccelSidebandBufferHeader;
+struct IOAccelCommandStreamInfo;
+struct IOAccelContextGetDataBufferIn;
+struct IOAccelContextGetDataBufferOut;
+struct IOAccelContextConfig;
+
+class IOAccelSubmitter2 : public IOUserClient {
+    OSDeclareAbstractStructors(IOAccelSubmitter2)
+
+public:
+    /* 302 */ virtual task_t getOwningTask() const;
+    /* 303 */ virtual IOAccelTask *getGPUTask() const;
+    /* 304 */ virtual int getOwningTaskPid() const;
+    /* 305 */ virtual void affectedByHardwareReset(bool a, uint32_t b);
+    /* 306 */ virtual void retireCommandBuffer(IOAccelEventFence *fence);
+    /* 307 */ virtual bool shouldHardwareCommandNooped();
+    /* 308 */ virtual void orphanClientMappings(OSSet *set);
+    /* 309 */ virtual void setProtectionOptions(uint64_t opts);
+    /* 310 */ virtual void setSubmissionError(uint32_t err);
+    /* 311 */ virtual void _RESERVEDIOAccelSubmitter0();
+    /* 312 */ virtual void _RESERVEDIOAccelSubmitter1();
+    /* 313 */ virtual void _RESERVEDIOAccelSubmitter2();
+    /* 314 */ virtual void _RESERVEDIOAccelSubmitter3();
+    /* 315 */ virtual void _RESERVEDIOAccelSubmitter4();
+    /* 316 */ virtual void _RESERVEDIOAccelSubmitter5();
+    /* 317 */ virtual bool isOpportunisticWorkload() const;
+};
+
+class IOAccelContext2 : public IOAccelSubmitter2 {
+    OSDeclareAbstractStructors(IOAccelContext2)
+
+public:
+    void free() override;
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    bool finalize(IOOptionBits options) override;
+    bool attach(IOService *provider) override;
+    IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *arguments,
+                            IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) override;
+    IOReturn clientClose() override;
+    IOReturn connectClient(IOUserClient *client) override;
+    IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) override;
+    IOExternalMethod *getTargetAndMethodForIndex(IOService **targetP, UInt32 index) override;
+
+    task_t getOwningTask() const override;
+    IOAccelTask *getGPUTask() const override;
+    int getOwningTaskPid() const override;
+    void affectedByHardwareReset(bool a, uint32_t b) override;
+    bool shouldHardwareCommandNooped() override;
+    void orphanClientMappings(OSSet *set) override;
+
+    /* 318 */ virtual IOReturn contextStart();
+    /* 319 */ virtual void contextStop();
+    /* 320 */ virtual void *getDataBufferLimits();
+    /* 321 */ virtual IOReturn context_finish();
+    /* 322 */ virtual void initSidebandBufferHeader(IOAccelSidebandBufferHeader *hdr, uint64_t a, uint64_t b);
+    /* 323 */ virtual IOReturn processSidebandBuffer(IOAccelCommandDescriptor *desc, bool flag);
+    /* 324 */ virtual IOReturn processSidebandToken(IOAccelCommandStreamInfo &info);
+    /* 325 */ virtual void discardSidebandToken(IOAccelCommandStreamInfo &info);
+    /* 326 */ virtual IOReturn postTokenSanityCheck(IOAccelCommandStreamInfo &info);
+    /* 327 */ virtual IOReturn processDataBuffers(uint32_t flags);
+    /* 328 */ virtual IOReturn beginCommandStream(IOAccelCommandStreamInfo &info);
+    /* 329 */ virtual IOReturn endCommandStream(IOAccelCommandStreamInfo &info);
+    /* 330 */ virtual IOReturn bindResource(IOAccelCommandStreamInfo &info, IOAccelResource2 *res,
+                                            bool a, IOAccelChannel2 *chan, uint32_t b, bool c);
+    /* 331 */ virtual void unbindResource(IOAccelCommandStreamInfo &info, IOAccelResource2 *res, IOAccelChannel2 *chan);
+    /* 332 */ virtual void compactCurrentVidMemory();
+    /* 333 */ virtual IOReturn prepareResources(IOAccelResource2 **resList, int count);
+    /* 334 */ virtual void compactCurrentMappings(IOAccelMemoryMap *map);
+    /* 335 */ virtual IOReturn getDataBuffer(IOAccelContextGetDataBufferIn *in, IOAccelContextGetDataBufferOut *out,
+                                             IOAccelResourcePrivate *priv, uint64_t flags);
+    /* 336 */ virtual IOReturn allocOneDataBuffer(bool a, uint32_t b);
+    /* 337 */ virtual IOReturn getDataBufferPrivate(IOAccelResource2 *res, IOAccelResourcePrivate *priv, uint64_t flags);
+    /* 338 */ virtual IOReturn validateDataBuffer(uint64_t a, IOBufferMemoryDescriptor *desc, IOAccelResource2 *res);
+    /* 339 */ virtual IOReturn populateContextConfig(IOAccelContextConfig *cfg);
+    /* 340 */ virtual IOReturn addDataBufferToChannel(IOAccelResource2 *res, uint32_t flags);
+    /* 341 */ virtual void removeDataBufferFromChannel(IOAccelResource2 *res, uint32_t flags);
+    /* 342 */ virtual void removeCurrentResourceFromChannel(IOAccelResource2 *res, uint32_t flags);
+    /* 343 */ virtual void invalidate();
+    /* 344 */ virtual uint32_t getFrameDelimiter();
+    /* 345 */ virtual bool canSubmitCommandBuffer();
+    /* 346 */ virtual void pauseSubmitCommandBuffer();
+    /* 347 */ virtual void *getPriorityInfo();
+    /* 348 */ virtual void _RESERVEDIOAccelContext0();
+    /* 349 */ virtual void _RESERVEDIOAccelContext1();
+    /* 350 */ virtual void _RESERVEDIOAccelContext2();
+    /* 351 */ virtual void _RESERVEDIOAccelContext3();
+    /* 352 */ virtual void _RESERVEDIOAccelContext4();
+    /* 353 */ virtual void _RESERVEDIOAccelContext5();
+    /* 354 */ virtual uint32_t getSurfaceReqBits() const;
+    /* 355 */ virtual bool requiresBackingStore() const;
+    /* 356 */ virtual IOReturn set_compatible_surface_mode(uint64_t *a, uint64_t b, uint32_t c);
+    /* 357 */ virtual void removeSurface();
+    /* 358 */ virtual bool allowsExclusiveMode() const;
+    /* 359 */ virtual bool isTripleBuffered() const;
+
+private:
+    uint8_t _ioAccelContext2Reserved[4264U - sizeof(IOAccelSubmitter2)];
+};
+
+static_assert(sizeof(IOAccelContext2) == 4264U, "IOAccelContext2 size must match macOS 15 (0x10A8)");
+
+class IOAccel2DContext2 : public IOAccelContext2 {
+    OSDeclareDefaultStructors(IOAccel2DContext2)
+
+public:
+    IOExternalMethod *getTargetAndMethodForIndex(IOService **targetP, UInt32 index) override;
+    IOReturn contextStart() override;
+    void contextStop() override;
+    uint32_t getSurfaceReqBits() const override;
+    bool allowsExclusiveMode() const override;
+
+private:
+    uint8_t _ioAccel2DContext2Reserved[4352U - sizeof(IOAccelContext2)];
+};
+
+static_assert(sizeof(IOAccel2DContext2) == 4352U, "IOAccel2DContext2 size must match macOS 15 (0x1100)");

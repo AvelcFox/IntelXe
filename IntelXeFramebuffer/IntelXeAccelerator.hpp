@@ -2,6 +2,8 @@
 
 #include "IOGraphicsAccelerator2.hpp"
 #include "IOAccel2Subclasses.hpp"
+#include "IntelXeMemoryManager.hpp"
+#include "IntelXePPGTT.hpp"
 
 class IntelXeGpuTask : public IOAccelTask {
     OSDeclareDefaultStructors(IntelXeGpuTask)
@@ -51,6 +53,10 @@ public:
     void displayModeDidChange() override;
 };
 
+class IntelXe2DContext : public IOAccel2DContext2 {
+    OSDeclareDefaultStructors(IntelXe2DContext)
+};
+
 class IntelXeAccelerator : public IOGraphicsAccelerator2 {
     OSDeclareDefaultStructors(IntelXeAccelerator)
 
@@ -83,7 +89,9 @@ public:
     IOAccelMemoryMap *newMemoryMap() override;
 
 private:
-    IOPCIDevice              *fPciDevice = nullptr;
-    IOBufferMemoryDescriptor *fStampDesc = nullptr;
-    void                     *fStampAddr = nullptr;
+    IOPCIDevice                  *fPciDevice = nullptr;
+    IOBufferMemoryDescriptor     *fStampDesc = nullptr;
+    void                         *fStampAddr = nullptr;
+    IntelXe::IntelXeMemoryManager fAccelMemMgr {};
+    IntelXe::IntelXePPGTT         fKernelPpgtt {};
 };

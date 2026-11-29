@@ -12,6 +12,7 @@ OSDefineMetaClassAndStructors(IntelXeResource, IOAccelResource2)
 OSDefineMetaClassAndStructors(IntelXeEventMachine, IOAccelEventMachineFast2)
 OSDefineMetaClassAndStructors(IntelXeMemoryMap, IOAccelMemoryMap)
 OSDefineMetaClassAndStructors(IntelXeDisplayMachine, IOAccelDisplayMachine)
+OSDefineMetaClassAndStructors(IntelXe2DContext, IOAccel2DContext2)
 OSDefineMetaClassAndStructors(IntelXeAccelerator, IOGraphicsAccelerator2)
 
 void IntelXeEventMachine::writeStamp(int, vendevtCommandRec *, uint32_t) {}
@@ -150,11 +151,20 @@ IOReturn IntelXeAccelerator::populateAccelConfig(IOAccelConfig *) {
 
 IOReturn IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("configureDevice(%p)", device);
+    if (fAccelMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, nullptr)) {
+        if (fKernelPpgtt.initialize(&fAccelMemMgr)) {
+            setProperty("IntelXeAccel-PpgttPml4", fKernelPpgtt.pml4PhysAddr(), 64);
+            XE_ACCEL_LOG("Kernel 48-bit PPGTT initialized (PML4=0x%llx)",
+                         static_cast<unsigned long long>(fKernelPpgtt.pml4PhysAddr()));
+        }
+    }
     return kIOReturnSuccess;
 }
 
 void IntelXeAccelerator::teardownDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("teardownDevice(%p)", device);
+    fKernelPpgtt.shutdown();
+    fAccelMemMgr.shutdown();
 }
 
 IOAccelTask *IntelXeAccelerator::createKernelGPUTask() {
@@ -172,7 +182,9 @@ IOAccelDisplayMachine *IntelXeAccelerator::newDisplayMachine() {
 IOAccelContext2 *IntelXeAccelerator::newGLContext() { return nullptr; }
 IOAccelContext2 *IntelXeAccelerator::newCLContext() { return nullptr; }
 IOAccelSurface *IntelXeAccelerator::newSurface() { return nullptr; }
-IOAccelContext2 *IntelXeAccelerator::new2DContext() { return nullptr; }
+IOAccelContext2 *IntelXeAccelerator::new2DContext() {
+    return OSTypeAlloc(IntelXe2DContext);
+}
 IOAccelContext2 *IntelXeAccelerator::newVideoContext() { return nullptr; }
 IOAccelSysMemory *IntelXeAccelerator::newSysMemory() { return OSTypeAlloc(IntelXeSysMemory); }
 IOAccelVidMemory *IntelXeAccelerator::newVidMemory() { return nullptr; }
