@@ -105,20 +105,19 @@ def main():
                     print(f"Candidate sizeof(IOGraphicsAccelerator2) = {sz} (0x{sz:x}) at +{j}")
 
     # Dump vtable entries starting at slot 2 (slots 0,1 are offset-to-top and RTTI)
+    # SystemKernelExtensions.kc uses DYLD_CHAINED_PTR_64_KERNEL_CACHE:
+    #   bits [29:0] = target vm offset from KC base (0x3FFFFFFF mask)
+    #   bits [50:49] = cache level (0 = BootKC/kernel, 1 = SystemKC)
     print("=== VTABLE __ZTV22IOGraphicsAccelerator2 ===")
     for slot in range(0, 260):
         val = struct.unpack_from("<Q", data, vtv_foff + slot * 8)[0]
         if slot >= 2 and val == 0:
             print(f"--- END OF VTABLE at slot {slot} ---")
             break
-        # Strip chained fixup / high bits if any; on x86_64 KC direct VA or vmaddr
-        sym = addr_to_sym.get(val, "")
-        if not sym and slot >= 2:
-            # Check if chained fixup or kernel address
-            if val < 0xFFFFFF0000000000:
-                print(f"--- Non-kernel pointer at slot {slot}: 0x{val:016x} ---")
-                break
-        print(f"slot {slot:3d} (+0x{slot*8:03x}): 0x{val:016x}  {sym}")
+        target = val & 0x3FFFFFFF
+        cache_lvl = (val >> 30) & 0x3
+        sym = addr_to_sym.get(target) or addr_to_sym.get(val, "")
+        print(f"slot {slot:3d} (+0x{slot*8:03x}): raw=0x{val:016x} lvl={cache_lvl} tgt=0x{target:08x}  {sym}")
 
 
 if __name__ == "__main__":
