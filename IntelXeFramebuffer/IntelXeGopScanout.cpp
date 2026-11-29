@@ -106,13 +106,18 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
     return false;
 }
 
-void IntelXeGopScanout::rollbackPtes(IGgttBackend &ggttBackend, uint32_t startEntry, uint32_t count) {
+bool IntelXeGopScanout::rollbackPtes(IGgttBackend &ggttBackend, uint32_t startEntry, uint32_t count) {
+    bool writesOk = true;
     for (uint32_t i = 0; i < count; ++i) {
-        ggttBackend.writePte(startEntry + i, 0ULL);
+        if (!ggttBackend.writePte(startEntry + i, 0ULL)) {
+            writesOk = false;
+        }
     }
-    if (count > 0) {
-        ggttBackend.flushTlb();
+    if (count == 0) {
+        return true;
     }
+    const bool flushOk = ggttBackend.flushTlb();
+    return writesOk && flushOk;
 }
 
 bool IntelXeGopScanout::mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t startEntry,
@@ -129,13 +134,11 @@ bool IntelXeGopScanout::mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t sta
         if (pagePhys == 0 || !IntelXeGGTT::isValidPhysAddr(pagePhys) ||
             !IntelXeGGTT::encodePte(pagePhys, GgttCachePolicy::Uncached, true, expectedPte) ||
             !ggttBackend.writePte(startEntry + i, expectedPte)) {
-            rollbackPtes(ggttBackend, startEntry, i);
             return false;
         }
     }
 
     if (!ggttBackend.flushTlb()) {
-        rollbackPtes(ggttBackend, startEntry, pageCount);
         return false;
     }
 
@@ -147,7 +150,6 @@ bool IntelXeGopScanout::mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t sta
 
         uint64_t actualPte = 0;
         if (!ggttBackend.readPte(startEntry + i, actualPte) || actualPte != expectedPte) {
-            rollbackPtes(ggttBackend, startEntry, pageCount);
             return false;
         }
 
@@ -287,23 +289,21 @@ bool IntelXeGopScanout::activateDiagnosticScanout(IMmioAccessor &mmio,
     fResult.newGgttOffset  = newGgttOffset;
 
     // 4. Write GGTT PTEs and verify every single PTE via readback
+    // From this point onward, treat the whole range as potentially populated.
+    // A partial PTE write must be rolled back before the backing surface is freed.
+    fPtesWritten = true;
     if (!mapAndVerifyPtes(ggttBackend, startEntry, memMgr, surf->memoryObjectId, pageCount)) {
-        surfMgr.destroySurface(fSurfaceId);
-        fSurfaceId            = 0;
         fResult.failureReason = "ggtt_pte_map_or_verify_failed";
+        restoreAndCleanup(mmio, ggttBackend, surfMgr);
         return false;
     }
-    fPtesWritten        = true;
     fResult.pteVerified = true;
 
     // 5. Minimal scanout switch: write ONLY PLANE_SURF_A (preserving all other GOP regs)
     const uint32_t newSurfReg = static_cast<uint32_t>(newGgttOffset) & Regs::kPlaneSurfAddrMask;
     if (!mmio.write32(Regs::kPlaneSurfA, newSurfReg)) {
-        rollbackPtes(ggttBackend, startEntry, pageCount);
-        fPtesWritten = false;
-        surfMgr.destroySurface(fSurfaceId);
-        fSurfaceId            = 0;
         fResult.failureReason = "plane_surf_write_failed";
+        restoreAndCleanup(mmio, ggttBackend, surfMgr);
         return false;
     }
     fSurfSwitched           = true;
@@ -373,12 +373,19 @@ bool IntelXeGopScanout::restoreAndCleanup(IMmioAccessor &mmio, IGgttBackend &ggt
     }
 
     if (fPtesWritten) {
-        rollbackPtes(ggttBackend, fResult.ggttStartEntry, fResult.ggttPageCount);
+        if (!rollbackPtes(ggttBackend, fResult.ggttStartEntry, fResult.ggttPageCount)) {
+            // Keep the backing surface alive while any GGTT entry may still reference it.
+            fResult.resourcesFreed = false;
+            return false;
+        }
         fPtesWritten = false;
     }
 
     if (fSurfaceId != 0) {
-        surfMgr.destroySurface(fSurfaceId);
+        if (!surfMgr.destroySurface(fSurfaceId)) {
+            fResult.resourcesFreed = false;
+            return false;
+        }
         fSurfaceId = 0;
     }
     fResult.resourcesFreed = true;
