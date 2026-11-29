@@ -189,13 +189,14 @@ bool IntelXeAccelerator::isIdle() {
 }
 
 IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
+    constexpr uint32_t kStampMemBytes = 65536U; // 16 pages for up to 16 channels (4KB stride)
     if (!fStampDesc) {
         fStampDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096U, 0);
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, kStampMemBytes, 0);
         if (fStampDesc && fStampDesc->prepare() == kIOReturnSuccess) {
             fStampAddr = fStampDesc->getBytesNoCopy();
             if (fStampAddr) {
-                bzero(fStampAddr, 4096U);
+                bzero(fStampAddr, kStampMemBytes);
             }
         } else if (fStampDesc) {
             fStampDesc->release();
@@ -203,7 +204,7 @@ IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
         }
     }
     if (outSize) {
-        *outSize = fStampDesc ? 4096U : 0U;
+        *outSize = fStampDesc ? kStampMemBytes : 0U;
     }
     XE_ACCEL_LOG("getStampMemory() -> desc=%p addr=%p size=%u", fStampDesc, fStampAddr, outSize ? *outSize : 0U);
     return fStampDesc;

@@ -50,11 +50,14 @@
 - (instancetype)initWithDevice:(MTLIOAccelDevice *)device descriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane field:(NSUInteger)field args:(void *)args argsSize:(uint32_t)argsSize;
 @end
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wprotocol"
+
 // ============================================================================
 // IntelXeMTLRenderPipelineState
 // ============================================================================
 
-@interface IntelXeMTLRenderPipelineState : NSObject
+@interface IntelXeMTLRenderPipelineState : NSObject <MTLRenderPipelineState>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, assign) IntelXe::Gen12::CompiledGen12Shader vertexShader;
@@ -68,7 +71,7 @@
 // IntelXeMTLRenderCommandEncoder
 // ============================================================================
 
-@interface IntelXeMTLRenderCommandEncoder : MTLIOAccelRenderCommandEncoder {
+@interface IntelXeMTLRenderCommandEncoder : MTLIOAccelRenderCommandEncoder <MTLRenderCommandEncoder> {
     IntelXe::Gen12::Gen12BatchBuilder _batch;
     __strong IntelXeMTLRenderPipelineState *_pipeline;
 }
@@ -131,7 +134,7 @@
 // IntelXeMTLBlitCommandEncoder
 // ============================================================================
 
-@interface IntelXeMTLBlitCommandEncoder : MTLIOAccelBlitCommandEncoder {
+@interface IntelXeMTLBlitCommandEncoder : MTLIOAccelBlitCommandEncoder <MTLBlitCommandEncoder> {
     IntelXe::Gen12::Gen12BatchBuilder _batch;
 }
 @end
@@ -167,7 +170,7 @@
 // IntelXeMTLCommandBuffer
 // ============================================================================
 
-@interface IntelXeMTLCommandBuffer : MTLIOAccelCommandBuffer
+@interface IntelXeMTLCommandBuffer : MTLIOAccelCommandBuffer <MTLCommandBuffer>
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -186,7 +189,7 @@
 // IntelXeMTLCommandQueue
 // ============================================================================
 
-@interface IntelXeMTLCommandQueue : MTLIOAccelCommandQueue
+@interface IntelXeMTLCommandQueue : MTLIOAccelCommandQueue <MTLCommandQueue>
 @end
 
 @implementation IntelXeMTLCommandQueue
@@ -205,7 +208,7 @@
 // IntelXeMTLDevice (NSPrincipalClass for IntelXeMTLDriver.bundle)
 // ============================================================================
 
-@interface IntelXeMTLDevice : MTLIOAccelDevice
+@interface IntelXeMTLDevice : MTLIOAccelDevice <MTLDevice>
 @end
 
 @implementation IntelXeMTLDevice
@@ -247,7 +250,7 @@
     return 1536ULL * 1024ULL * 1024ULL;
 }
 
-- (uint64_t)maxBufferLength {
+- (NSUInteger)maxBufferLength {
     return 256ULL * 1024ULL * 1024ULL;
 }
 
@@ -307,3 +310,5 @@
 }
 
 @end
+
+#pragma clang diagnostic pop

@@ -101,7 +101,7 @@ public:
     IOAccelMemoryMap *newMemoryMap() override;
 
     void *stampMemory() const { return fStampAddr; }
-    uint32_t stampMemorySize() const { return fStampAddr ? 4096U : 0U; }
+    uint32_t stampMemorySize() const { return fStampAddr ? 65536U : 0U; }
     IntelXe::IntelXePPGTT &kernelPpgtt() { return fKernelPpgtt; }
     static IntelXeAccelerator *sharedInstance();
 
