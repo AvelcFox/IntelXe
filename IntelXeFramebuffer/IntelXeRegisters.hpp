@@ -35,6 +35,7 @@ constexpr uint32_t kPlaneCtlEnable          = (1U << 31);
 constexpr uint32_t kPlaneCtlFormatMask      = (0xFU << 24); // Bits [27:24] per i915_reg.h
 constexpr uint32_t kPlaneCtlFormatShift     = 24U;
 constexpr uint32_t kPlaneCtlFormatXrgb8888  = (0x4U << 24); // SKL/ICL/TGL XRGB_8888
+constexpr uint32_t kPlaneCtlFormatXrgb2101010 = (0x2U << 24); // SKL/ICL/TGL XRGB_2101010
 constexpr uint32_t kPlaneCtlOrderRgbx       = (1U << 20);
 constexpr uint32_t kPlaneCtlGammaDisable    = (1U << 13);
 constexpr uint32_t kPlaneCtlTiledMask       = (0x7U << 10); // Bits [12:10] (0 = Linear)
