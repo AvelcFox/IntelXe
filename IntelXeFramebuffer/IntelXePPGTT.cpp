@@ -117,13 +117,30 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
     uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
 
     const uint32_t startPdIdx = static_cast<uint32_t>((gpuVaBase >> 21U) & 0x1FFU);
+    if (neededPts > (512U - startPdIdx)) {
+        return false;
+    }
+
+    // Validate the complete physical-page range before publishing any PDE/PTE.
+    // A failed map must not leave stale GPU mappings to a partially mapped object.
+    for (uint32_t page = 0; page < pageCount; ++page) {
+        const uint64_t phys = memMgr.getPagePhysAddr(memObjId, page);
+        if (phys == 0 || !IntelXeGGTT::isValidPhysAddr(phys)) {
+            return false;
+        }
+    }
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t ptSlot = fNextPtIdx + ptRel;
         const uint32_t pdIdx  = startPdIdx + ptRel;
-        if (pdIdx >= 512U) {
+        if (pd[pdIdx] != 0ULL) {
             return false;
         }
+    }
+
+    for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+        const uint32_t ptSlot = fNextPtIdx + ptRel;
+        const uint32_t pdIdx  = startPdIdx + ptRel;
         uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
         memset(pt, 0, static_cast<size_t>(kGgttPageSize));
 
@@ -131,9 +148,6 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         const uint32_t countInPt  = ((pageCount - pageOffset) < 512U) ? (pageCount - pageOffset) : 512U;
         for (uint32_t e = 0; e < countInPt; ++e) {
             const uint64_t phys = memMgr.getPagePhysAddr(memObjId, pageOffset + e);
-            if (phys == 0 || !IntelXeGGTT::isValidPhysAddr(phys)) {
-                return false;
-            }
             pt[e] = (phys & kGgttPteAddrMask) | kPteUncached;
         }
 
