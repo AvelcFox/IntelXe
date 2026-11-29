@@ -816,10 +816,17 @@ IOReturn IntelXeFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
     if (!fHwCursorReady || !fProvider || !fProvider->mmio().isWritable()) {
         return kIOReturnUnsupported;
     }
-    fCursorVisible = visible;
     if (!visible) {
-        fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlModeDisable);
-        fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+        if (!fProvider->mmio().write32(IntelXe::Regs::kCurCtlA,
+                                       IntelXe::Regs::kCurCtlModeDisable)) {
+            return kIOReturnError;
+        }
+        uint32_t ctl = 0;
+        if (!fProvider->mmio().read32(IntelXe::Regs::kCurCtlA, ctl) ||
+            (ctl & 0x3FU) != IntelXe::Regs::kCurCtlModeDisable) {
+            return kIOReturnError;
+        }
+        fCursorVisible = false;
         return kIOReturnSuccess;
     }
 
@@ -842,8 +849,17 @@ IOReturn IntelXeFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
         pos |= ((absY & 0x0FFFU) << 16);
     }
 
-    fProvider->mmio().write32(IntelXe::Regs::kCurPosA, pos);
-    fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlMode64x64Argb);
-    fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
+    if (!fProvider->mmio().write32(IntelXe::Regs::kCurPosA, pos)) {
+        return kIOReturnError;
+    }
+    if (!fProvider->mmio().write32(IntelXe::Regs::kCurCtlA,
+                                   IntelXe::Regs::kCurCtlMode64x64Argb)) {
+        return kIOReturnError;
+    }
+    // Once CUR_CTL is enabled, teardown must assume hardware may reference the buffer.
+    fCursorVisible = true;
+    if (!fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset)) {
+        return kIOReturnError;
+    }
     return kIOReturnSuccess;
 }
