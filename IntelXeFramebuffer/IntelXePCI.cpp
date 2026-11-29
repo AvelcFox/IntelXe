@@ -183,7 +183,7 @@ bool IntelXePCI::start(IOService *provider) {
                 fGopScanoutActive = fGopScanout.activateDiagnosticScanout(
                     fMmio, fHwGgtt, fGopMemMgr, fGopSurfMgr);
                 const auto &res = fGopScanout.result();
-                if (!fGopScanoutActive && res.surfaceSwitched && !res.resourcesFreed) {
+                if (!fGopScanoutActive && fGopScanout.activeSurfaceId() != 0 && !res.resourcesFreed) {
                     XE_LOG("WARNING: GOP restore was not confirmed after failed activation; pinning scanout backing memory");
                     fGopMemMgr.abandonAndPinAll();
                     fGopSurfMgr.shutdown();
