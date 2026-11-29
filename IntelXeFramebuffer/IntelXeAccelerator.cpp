@@ -22,6 +22,27 @@ OSDefineMetaClassAndStructors(IntelXeDisplayMachine, IOAccelDisplayMachine)
 OSDefineMetaClassAndStructors(IntelXe2DContext, IOAccel2DContext2)
 OSDefineMetaClassAndStructors(IntelXeAccelerator, IOGraphicsAccelerator2)
 
+bool IntelXeEventMachine::init(IOGraphicsAccelerator2 *accel, uint32_t a, int b) {
+    if (fEmInitialized) {
+        return true;
+    }
+    if (!IOAccelEventMachineFast2::init(accel, a, b)) {
+        return false;
+    }
+    fEmInitialized = true;
+    auto *xeAccel = OSDynamicCast(IntelXeAccelerator, accel);
+    if (xeAccel) {
+        unsigned int sz = 0;
+        (void)xeAccel->getStampMemory(&sz);
+        if (xeAccel->stampMemory()) {
+            setStampBaseAddress(reinterpret_cast<volatile uint32_t *>(xeAccel->stampMemory()));
+            XE_ACCEL_LOG("IntelXeEventMachine::init(a=%u, b=%d) setStampBaseAddress(%p)",
+                         a, b, xeAccel->stampMemory());
+        }
+    }
+    return true;
+}
+
 void IntelXeEventMachine::writeStamp(int idx, vendevtCommandRec *, uint32_t val) {
     auto *accel = IntelXeAccelerator::sharedInstance();
     if (!accel) {
@@ -190,6 +211,13 @@ IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
 
 IOAccelEventMachine2 *IntelXeAccelerator::newEventMachine() {
     auto *em = OSTypeAlloc(IntelXeEventMachine);
+    if (em) {
+        if (!em->init(this, 1000U, 4)) {
+            XE_ACCEL_LOG("newEventMachine() init failed");
+            em->release();
+            return nullptr;
+        }
+    }
     XE_ACCEL_LOG("newEventMachine() -> %p", em);
     return em;
 }

@@ -32,10 +32,14 @@ class IntelXeEventMachine : public IOAccelEventMachineFast2 {
     OSDeclareDefaultStructors(IntelXeEventMachine)
 
 public:
+    bool init(IOGraphicsAccelerator2 *accel, uint32_t a, int b) override;
     void writeStamp(int idx, vendevtCommandRec *rec, uint32_t val) override;
     void prepareBarrier(vendevtBarrierRec *rec) override;
     void completeBarrier(vendevtBarrierRec *rec) override;
     void writeBarrierElement(vendevtBarrierRec *rec, int idx, uint32_t val) override;
+
+private:
+    bool fEmInitialized = false;
 };
 
 class IntelXeMemoryMap : public IOAccelMemoryMap {
