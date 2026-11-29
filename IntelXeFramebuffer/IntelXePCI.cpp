@@ -286,6 +286,11 @@ bool IntelXePCI::start(IOService *provider) {
                 setProperty("IntelXe-GT-ForcewakeRenderOk", false);
                 XE_LOG("Stage G GT probe: Forcewake failed");
             }
+            if (fGopScanoutActive) {
+                IOSleep(3000);
+                setScanoutVisible(false);
+                XE_LOG("Diagnostic test pattern auto-restored to macOS desktop after 3s");
+            }
         } else {
             setProperty("IntelXe-GopScanout-Failure", "rw_bar0_map_failed");
         }
