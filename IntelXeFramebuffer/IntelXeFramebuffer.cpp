@@ -173,12 +173,17 @@ IODeviceMemory *IntelXeFramebuffer::getApertureRange(IOPixelAperture aperture) {
     if (fUseGopScanoutBacking && fProvider) {
         const IntelXe::SurfaceDesc *gopSurf = fProvider->gopScanoutSurface();
         const uint64_t bar2Phys   = fProvider->bar2PhysAddr();
+        const uint64_t bar2Size   = fProvider->bar2Size();
         const uint64_t ggttOffset = fProvider->gopScanoutGgttOffset();
         if (!gopSurf || gopSurf->layout.surfaceSizeBytes == 0) {
             return nullptr;
         }
+        const bool inBar2 =
+            (bar2Phys != 0 && ggttOffset != IntelXe::kInvalidGgttOffset &&
+             ggttOffset < bar2Size &&
+             gopSurf->layout.surfaceSizeBytes <= (bar2Size - ggttOffset));
         const IOPhysicalAddress apPhys =
-            (bar2Phys != 0 && ggttOffset != IntelXe::kInvalidGgttOffset)
+            inBar2
                 ? static_cast<IOPhysicalAddress>(bar2Phys + ggttOffset)
                 : static_cast<IOPhysicalAddress>(gopSurf->cpuPhysAddr);
         if (apPhys == 0) {

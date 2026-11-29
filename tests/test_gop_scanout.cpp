@@ -162,6 +162,22 @@ static void testCompatibilityAndGgttScan() {
     assert(IntelXeGopScanout::findFreeGgttRange(upperGarbageGgtt, 2025U, 0x8000U, 0x9000U, 0U, startEntry));
     assert(startEntry == 0x8001U);
 
+    // Pass 3: GSM DRAM garbage with isolated valid-looking words (< 4 consecutive) every 512 entries
+    // still yields a free range in the upper aperture, while a real 8-entry valid block is rejected.
+    for (size_t i = 0; i < MockGopGgtt::kLen; ++i) {
+        upperGarbageGgtt.ptes[i] = ((i % 512U) == 100U)
+                                       ? 0x000000007C800001ULL
+                                       : 0x468100021D248439ULL;
+    }
+    assert(IntelXeGopScanout::findFreeGgttRange(upperGarbageGgtt, 2025U, 0x8000U, 0x9000U, 0U, startEntry));
+    assert(startEntry >= 0x8000U && (startEntry + 2025U) <= 0x9000U);
+
+    // Contiguous valid block (> 4 consecutive valid PTEs) must NOT be overwritten by Pass 3
+    for (size_t i = 0; i < MockGopGgtt::kLen; ++i) {
+        upperGarbageGgtt.ptes[i] = 0x000000007C800001ULL;
+    }
+    assert(!IntelXeGopScanout::findFreeGgttRange(upperGarbageGgtt, 2025U, 0x8000U, 0x9000U, 0U, startEntry));
+
     printf("[PASS] 1. GOP pipeline compatibility & GGTT free range scan\n");
 }
 

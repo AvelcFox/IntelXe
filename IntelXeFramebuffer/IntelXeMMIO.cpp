@@ -165,6 +165,7 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kPipeSrcSzA:
         case Regs::kIclDpll0Enable:
         case Regs::kTglDpll0Cfgcr0:
+        case Regs::kGfxFlshCntlGen6:
             return true;
         default:
             return false;
@@ -194,6 +195,7 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         case Regs::kPlaneSurfA:
         case Regs::kPlaneSurfLiveA:
         case Regs::kDdiBufCtlA:
+        case Regs::kGfxFlshCntlGen6:
             return true;
         default:
             return false;
@@ -283,7 +285,7 @@ bool IntelXeMMIO::readGgttPte64(uint32_t entryIndex, uint64_t &outPte) const {
         return false;
     }
     const uint64_t ggttByteOffset = IntelXe::kGgttOffset + static_cast<uint64_t>(entryIndex) * 8ULL;
-    if (ggttByteOffset + sizeof(uint64_t) > fRwMappedLength ||
+    if (ggttByteOffset + sizeof(uint64_t) > fMappedLength ||
         ggttByteOffset + sizeof(uint64_t) > (IntelXe::kGgttOffset + IntelXe::kGgttSize)) {
         return false;
     }

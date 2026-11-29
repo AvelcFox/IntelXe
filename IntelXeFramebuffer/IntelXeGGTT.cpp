@@ -1,5 +1,6 @@
 #include "IntelXeGGTT.hpp"
 #include "IntelXeMMIO.hpp"
+#include "IntelXeRegisters.hpp"
 
 namespace IntelXe {
 
@@ -45,10 +46,18 @@ bool IntelXeHardwareGgttBackend::flushTlb() {
     if (!isWritable()) {
         return false;
     }
-    // Posting read on entry 0 ensures PCIe posted writes to GGTT PTEs are flushed.
-    // Full GFX_FLSH_CNTL (0x101008) / GAM TLB invalidation requires hardware verification.
+    // Posting read on entry 0 ensures PCIe posted writes to GGTT PTEs reach hardware.
     uint64_t dummy = 0;
-    return fMmio->readGgttPte64(0, dummy);
+    if (!fMmio->readGgttPte64(0, dummy)) {
+        return false;
+    }
+    // Invalidate GGTT TLB via GFX_FLSH_CNTL_GEN6 (0x101008) as done in Linux i915 gen8_ggtt_invalidate.
+    if (!fMmio->write32(Regs::kGfxFlshCntlGen6, Regs::kGfxFlshCntlEn)) {
+        return false;
+    }
+    uint32_t postRead = 0;
+    (void)fMmio->read32(Regs::kGfxFlshCntlGen6, postRead);
+    return true;
 #else
     return false;
 #endif

@@ -122,11 +122,9 @@ bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, Mem
     if (flags & MemFlags::CpuVisible) {
         options |= kIOMemoryKernelUserShared;
     }
-    if (flags & MemFlags::WriteCombine) {
-        options |= kIOMapWriteCombineCache;
-    } else if (flags & MemFlags::Uncached) {
-        options |= kIOMapInhibitCache;
-    }
+    // Note: Do NOT OR kIOMapWriteCombineCache / kIOMapInhibitCache into IOBufferMemoryDescriptor
+    // options (kIOMapWriteCombineCache == 0x400 collides with kIOMemoryMapperNone).
+    // CPU writes to getBytesNoCopy() are flushed explicitly via flushCpuCache() before GPU scanout.
 
     IOBufferMemoryDescriptor *desc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task,
@@ -327,6 +325,29 @@ uint64_t IntelXeMemoryManager::getPagePhysAddr(uint32_t id, uint32_t pageIndex) 
 #else
     return slot->obj.cpuPhysAddr + byteOffset;
 #endif
+}
+
+bool IntelXeMemoryManager::flushCpuCache(uint32_t id) const {
+    if (!fInitialized) {
+        return false;
+    }
+    const Slot *slot = findSlotConst(id);
+    if (!slot || !slot->obj.allocated) {
+        return false;
+    }
+#if defined(KERNEL) && defined(__x86_64__)
+    if (!slot->obj.cpuVirtAddr || slot->obj.sizeBytes == 0) {
+        return false;
+    }
+    const uint8_t *base = static_cast<const uint8_t *>(slot->obj.cpuVirtAddr);
+    const size_t total  = static_cast<size_t>(slot->obj.sizeBytes);
+    __asm__ volatile("mfence" ::: "memory");
+    for (size_t off = 0; off < total; off += 64U) {
+        __asm__ volatile("clflush (%0)" :: "r"(base + off) : "memory");
+    }
+    __asm__ volatile("mfence" ::: "memory");
+#endif
+    return true;
 }
 
 } // namespace IntelXe

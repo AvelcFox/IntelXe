@@ -114,6 +114,10 @@ constexpr uint32_t kEdpPsrEnable            = (1U << 31);
 // --- Display Engine Pipe A Interrupts ---
 constexpr uint32_t kGen8DePipeIirA      = 0x44408; // GEN8_DE_PIPE_IIR(PIPE_A)
 
+// --- GGTT TLB Flush (Gen6..Gen12) ---
+constexpr uint32_t kGfxFlshCntlGen6         = 0x101008; // GFX_FLSH_CNTL_GEN6
+constexpr uint32_t kGfxFlshCntlEn           = (1U << 0);
+
 // --- Backlight PWM (BXT/Gen9+ style used on Tiger Lake) ---
 constexpr uint32_t kBxtBlcPwmCtl1       = 0xC8250; // BXT_BLC_PWM_CTL(0): bit 31 = Enable
 constexpr uint32_t kBxtBlcPwmFreq1      = 0xC8254; // BXT_BLC_PWM_FREQ(0)

@@ -81,6 +81,7 @@ public:
 
     const GpuMemoryObject *getObject(uint32_t id) const;
     uint64_t getPagePhysAddr(uint32_t id, uint32_t pageIndex) const;
+    bool flushCpuCache(uint32_t id) const;
 
     // Host test helpers (no effect on KERNEL hardware paths)
     void setSimulateAllocFailure(bool fail) { fSimulateAllocFailure = fail; }
