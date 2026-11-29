@@ -86,6 +86,9 @@ bool IntelXePCI::start(IOService *provider) {
     // Read-only identification & BAR inspection (no MMIO writes, no GPU reset)
     if (!readGpuIdentity() || !inspectPciBars()) {
         XE_LOG("start() failed during PCI identity/BAR discovery; cleaning up");
+        if (sSharedIntelXePCI == this) {
+            sSharedIntelXePCI = nullptr;
+        }
         fPciDevice->close(this);
         fPciOpen   = false;
         fPciDevice = nullptr;
