@@ -53,7 +53,7 @@ bool IntelXeSurfaceManager::fillDiagnosticBuffer(uint8_t *buffer, uint32_t width
         return false;
     }
 
-    // 8 diagnostic RGB color bars in XRGB8888 (0x00RRGGBB)
+    // Diagnostic RGB color bars use an 8-bit source palette, packed below for the target format.
     static constexpr uint32_t kBars[8] = {
         0x00FFFFFFU, // White
         0x00FFFF00U, // Yellow
@@ -92,6 +92,15 @@ bool IntelXeSurfaceManager::fillDiagnosticBuffer(uint8_t *buffer, uint32_t width
                 // Stride & addressing checkerboard (32x32 tiles)
                 const bool chk = (((x >> 5) ^ (y >> 5)) & 1U) != 0;
                 pixel = chk ? 0x003060C0U : 0x00142030U;
+            }
+            if (format == PixelFormatKind::XRGB2101010) {
+                const uint32_t red   = (pixel >> 16) & 0xFFU;
+                const uint32_t green = (pixel >> 8) & 0xFFU;
+                const uint32_t blue  = pixel & 0xFFU;
+                const uint32_t r10 = (red * 1023U + 127U) / 255U;
+                const uint32_t g10 = (green * 1023U + 127U) / 255U;
+                const uint32_t b10 = (blue * 1023U + 127U) / 255U;
+                pixel = (r10 << 20) | (g10 << 10) | b10;
             }
             row[x] = pixel;
         }
