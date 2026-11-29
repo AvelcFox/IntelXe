@@ -40,7 +40,6 @@ class IOAccelTask;
 class IOAccelVidMemory;
 class IOSurface;
 struct IOAccelAllocationInfo;
-class IOReportChannelList;
 
 class IOGraphicsAccelerator2 : public IOAccelerator {
     OSDeclareAbstractStructors(IOGraphicsAccelerator2)
