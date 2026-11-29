@@ -85,7 +85,7 @@ private:
     bool mapAndVerifyPtes(IGgttBackend &ggttBackend, uint32_t startEntry,
                           const IntelXeMemoryManager &memMgr, uint32_t memObjId,
                           uint32_t pageCount);
-    void rollbackPtes(IGgttBackend &ggttBackend, uint32_t startEntry, uint32_t count);
+    bool rollbackPtes(IGgttBackend &ggttBackend, uint32_t startEntry, uint32_t count);
 
     GopSavedState    fSaved {};
     GopScanoutResult fResult {};
