@@ -231,6 +231,7 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 - (NSUInteger)rowPitchBytes;
 - (BOOL)isBGRA8RenderTarget;
 - (BOOL)aliasesTexture:(IntelXeMTLTexture *)other;
+- (BOOL)sharesIOSurface:(IntelXeMTLTexture *)other;
 @end
 
 static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
@@ -398,12 +399,14 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return _desc.pixelFormat == MTLPixelFormatBGRA8Unorm;
 }
 
+- (BOOL)sharesIOSurface:(IntelXeMTLTexture *)other {
+    return other && _iosurface && other->_iosurface && _iosurface == other->_iosurface;
+}
+
 - (BOOL)aliasesTexture:(IntelXeMTLTexture *)other {
     if (!other) return NO;
     if (_iosurface || other->_iosurface) {
-        return _iosurface && other->_iosurface &&
-            _iosurface == other->_iosurface &&
-            _iosurfacePlane == other->_iosurfacePlane;
+        return [self sharesIOSurface:other] && _iosurfacePlane == other->_iosurfacePlane;
     }
     return _heapPixels && _heapPixels == other->_heapPixels;
 }
@@ -1119,7 +1122,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                      viewport:(MTLViewport)viewport
                alphaComposite:(BOOL)alphaComposite {
 
-    if (!src || !dst || [src aliasesTexture:dst]) return NO;
+    if (!src || !dst || [src sharesIOSurface:dst] || [src aliasesTexture:dst]) return NO;
     NSUInteger dstBpr = 0, dstBpp = 0, srcBpr = 0, srcBpp = 0;
     uint8_t *dstBase = [dst lockPixelBase:NO bytesPerRow:&dstBpr bytesPerPixel:&dstBpp];
     uint8_t *srcBase = [src lockPixelBase:YES bytesPerRow:&srcBpr bytesPerPixel:&srcBpp];
@@ -1240,6 +1243,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         // the RCS fence. Do not emit the current placeholder PS kernel: it
         // writes a solid diagnostic color and would destroy the destination.
         if (!_fragTextures[0] || !_colorTarget ||
+            [_fragTextures[0] sharesIOSurface:_colorTarget] ||
             [_fragTextures[0] aliasesTexture:_colorTarget] || _vertexBuffer || primitiveType != MTLPrimitiveTypeTriangle ||
             vertexStart != 0U || vertexCount != 3U || instanceCount != 1U ||
             !_postSubmit) {
@@ -1498,6 +1502,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 
     NSUInteger sBpr = 0U, sBpp = 0U, dBpr = 0U, dBpp = 0U;
+    if ([src sharesIOSurface:dst] && ![src aliasesTexture:dst]) {
+        if (self.commandFailure) self.commandFailure();
+        return;
+    }
     const BOOL sameTexture = [src aliasesTexture:dst];
     uint8_t *sBase = [src lockPixelBase:sameTexture ? NO : YES
                             bytesPerRow:&sBpr bytesPerPixel:&sBpp];
