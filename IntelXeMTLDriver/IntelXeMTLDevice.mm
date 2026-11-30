@@ -1111,14 +1111,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 [_retainedResources addObject:resource];
             }
         }];
-    if (descriptor && descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
-        MTLClearColor c = descriptor.colorAttachments[0].clearColor;
-        uint8_t r = (uint8_t)(fmin(fmax(c.red, 0.0), 1.0) * 255.0);
-        uint8_t g = (uint8_t)(fmin(fmax(c.green, 0.0), 1.0) * 255.0);
-        uint8_t b = (uint8_t)(fmin(fmax(c.blue, 0.0), 1.0) * 255.0);
-        XeBlitRectWire rect {0U, 0U, 16U, 16U, ((uint32_t)r << 16) | ((uint32_t)g << 8) | b};
-        [self appendHardwareBlitRect:rect];
-    }
+    // Render-pass clears are handled against the selected texture by the render
+    // encoder. Do not enqueue a hard-coded 16x16 BCS blit here: it would modify
+    // an unrelated corner of the display and does not implement Metal clear
+    // semantics for the actual attachment.
     // Queue real Gen12 3D pipeline state + 3DPRIMITIVE batch for live RCS0 execution
     IntelXe::Gen12::Gen12BatchBuilder rcsBatch;
     rcsBatch.emitPipelineSelect3D();
