@@ -218,6 +218,10 @@ void IntelXeLinkTraining::extractAdjustRequests(const uint8_t adj[2], uint8_t la
     }
 }
 
+static inline bool isValidSwingPreEmph(uint8_t swing, uint8_t preEmph) {
+    return swing <= 3U && preEmph <= 3U && static_cast<uint8_t>(swing + preEmph) <= 3U;
+}
+
 LinkTrainingResult IntelXeLinkTraining::run(IAuxTransport &aux, const LinkTrainingConfig &cfg) {
     LinkTrainingResult res {};
     if ((cfg.laneCount != 1U && cfg.laneCount != 2U && cfg.laneCount != 4U) ||
