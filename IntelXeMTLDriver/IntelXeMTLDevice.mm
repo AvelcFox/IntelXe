@@ -1018,6 +1018,50 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     [self setFragmentSamplerState:samplers[0] atIndex:0U];
 }
 
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler
+                   lodMinClamp:(float)lodMinClamp
+                   lodMaxClamp:(float)lodMaxClamp
+                        atIndex:(NSUInteger)index {
+    if (lodMinClamp > 0.0f || lodMaxClamp < 0.0f) {
+        [self markUnsupported];
+        return;
+    }
+    [self setFragmentSamplerState:sampler atIndex:index];
+}
+
+- (void)setFragmentSamplerStates:(const id<MTLSamplerState>[])samplers
+                    lodMinClamps:(const float[])lodMinClamps
+                    lodMaxClamps:(const float[])lodMaxClamps
+                       withRange:(NSRange)range {
+    if (!samplers || !lodMinClamps || !lodMaxClamps ||
+        range.location != 0U || range.length != 1U ||
+        lodMinClamps[0] > 0.0f || lodMaxClamps[0] < 0.0f) {
+        [self markUnsupported];
+        return;
+    }
+    [self setFragmentSamplerState:samplers[0] atIndex:0U];
+}
+
+- (void)setVertexSamplerState:(id<MTLSamplerState>)sampler
+                 lodMinClamp:(float)lodMinClamp
+                 lodMaxClamp:(float)lodMaxClamp
+                      atIndex:(NSUInteger)index {
+    (void)lodMinClamp; (void)lodMaxClamp; (void)index;
+    if (sampler) [self markUnsupported];
+}
+
+- (void)setVertexSamplerStates:(const id<MTLSamplerState>[])samplers
+                  lodMinClamps:(const float[])lodMinClamps
+                  lodMaxClamps:(const float[])lodMaxClamps
+                     withRange:(NSRange)range {
+    (void)lodMinClamps; (void)lodMaxClamps;
+    if (!samplers || range.location != 0U || range.length > 1U) {
+        [self markUnsupported];
+        return;
+    }
+    if (range.length == 1U && samplers[0]) [self markUnsupported];
+}
+
 - (void)setFragmentBuffers:(const id<MTLBuffer>[])buffers
                    offsets:(const NSUInteger[])offsets
                  withRange:(NSRange)range {
