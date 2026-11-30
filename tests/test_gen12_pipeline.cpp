@@ -196,6 +196,17 @@ static void testRcsCommandWhitelist() {
 
     const uint32_t hiddenBatchEnd[] = {Gen12::kPipelineSelect3D, kRcsMiBatchBufferEnd};
     assert(!validateRcsBatchCommands(hiddenBatchEnd, 2U));
+
+    const uint32_t arbitraryVsKernel[] = {
+        Gen12::k3DStateVs, 0x00000300U, 0U, 0U, 0U, 0U,
+        0x00100800U, 0x7E000001U, 0U
+    };
+    assert(!validateRcsBatchCommands(arbitraryVsKernel, 9U));
+
+    const uint32_t oversizedDraw[] = {
+        Gen12::k3DPrimitive, 0U, 6U, 0U, 1U, 0U, 0U
+    };
+    assert(!validateRcsBatchCommands(oversizedDraw, 7U));
 }
 
 static void testTextureSampling() {
