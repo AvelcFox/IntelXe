@@ -1250,6 +1250,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
     __strong NSMutableArray<id<MTLResource>> *_retainedResources;
     __strong NSError *_error;
+    __strong id<MTLDrawable> _pendingDrawable;
     std::vector<XeBlitRectWire> _pendingHwBlits;
     std::vector<uint32_t> _pendingRcsBatch;
     BOOL _commandEncodingFailed;
@@ -1296,7 +1297,25 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable {
-    if (drawable) [drawable present];
+    if (!drawable) return;
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError || _pendingDrawable) {
+        _commandEncodingFailed = YES;
+        return;
+    }
+    _pendingDrawable = drawable;
+}
+
+- (void)presentDrawable:(id<MTLDrawable>)drawable atTime:(CFTimeInterval)presentationTime {
+    (void)drawable; (void)presentationTime;
+    _commandEncodingFailed = YES;
+}
+
+- (void)presentDrawable:(id<MTLDrawable>)drawable afterMinimumDuration:(CFTimeInterval)duration {
+    (void)drawable; (void)duration;
+    _commandEncodingFailed = YES;
 }
 
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect {
@@ -1362,6 +1381,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 
     if (submitOk) {
+        if (_pendingDrawable) [_pendingDrawable present];
         _status = MTLCommandBufferStatusCompleted;
     } else {
         _error = [NSError errorWithDomain:@"IntelXeMTLCommandBuffer"
@@ -1379,6 +1399,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     [_retainedResources removeAllObjects];
     _pendingHwBlits.clear();
     _pendingRcsBatch.clear();
+    _pendingDrawable = nil;
 }
 
 - (void)waitUntilScheduled {}
