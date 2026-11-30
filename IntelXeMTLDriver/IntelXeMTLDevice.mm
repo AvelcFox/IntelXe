@@ -1950,7 +1950,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
             [weakSelf markGpuRenderDraw];
         }
                                                 commandFailure:^{
-            if (weakSelf) weakSelf->_commandEncodingFailed = YES;
+            IntelXeMTLCommandBuffer *strongSelf = weakSelf;
+            if (strongSelf) strongSelf->_commandEncodingFailed = YES;
         }
                                                    encoderEnded:^{
             if (registered) [weakSelf endEncoder];
