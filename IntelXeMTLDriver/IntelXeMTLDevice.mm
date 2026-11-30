@@ -2265,6 +2265,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
+    if (!descriptor) return nil;
     IntelXeMTLSamplerState *s = [IntelXeMTLSamplerState new];
     s.device = self;
     s.label = descriptor.label;
@@ -2282,6 +2283,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)descriptor {
+    if (!descriptor) return nil;
     IntelXeMTLDepthStencilState *ds = [IntelXeMTLDepthStencilState new];
     ds.device = self;
     ds.label = descriptor.label;
@@ -2437,6 +2439,11 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError * _Nullable __autoreleasing *)error {
     (void)options; (void)reflection;
+    if (!descriptor) {
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLComputePipeline" code:2
+            userInfo:@{NSLocalizedDescriptionKey: @"A compute pipeline descriptor is required."}];
+        return nil;
+    }
     return [self newComputePipelineStateWithFunction:descriptor.computeFunction error:error];
 }
 
