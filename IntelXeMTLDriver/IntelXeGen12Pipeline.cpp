@@ -139,13 +139,12 @@ void Gen12BatchBuilder::emitShaderStages(uint64_t vsKernelOffset, uint64_t psKer
     emit(0U);
     emit(0U);
 
-    // 3DSTATE_PS (13 DW)
+    // 3DSTATE_PS (12 DW on Gen12.0 Tiger Lake)
     emit(k3DStatePs);
     emit64(psKernelOffset & ~0x3FULL);
     emit(0U);
     emit64(0ULL); // Scratch space
     emit(63U << 23); // Max Threads per PSD = 63
-    emit(0U);
     emit(0U);
     emit64(0ULL); // Kernel Start Pointer 1
     emit64(0ULL); // Kernel Start Pointer 2

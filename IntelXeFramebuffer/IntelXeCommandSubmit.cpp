@@ -691,7 +691,7 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(baseVa + 5U * kGgttPageSize);
     uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 9U * kGgttPageSize);
 
-    const uint32_t seq    = ++fRcsSubmitSeq;
+    const uint32_t seq    = fRcsSubmitSeq + 1U;
     const uint32_t fence0 = 0x3D000000U | (seq & 0x00FFFFFFU);
     const uint32_t fence1 = 0x3DF00000U | (seq & 0x000FFFFFU);
     scratch[0] = 0U;
@@ -803,14 +803,35 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     (void)fMmio->read32(Regs::kRcs0RingHead, localRes.headAfter);
     localRes.headAdvanced = ((localRes.headAfter & 0x001FFFFCU) == tailBytes);
 
+    if (localRes.fenceOk) {
+        fRcsSubmitSeq = seq;
+        fGpuMayBeActive = false;
+    } else {
+        uint32_t acthd = 0, instdone = 0;
+        (void)fMmio->read32(0x00002074U, acthd);
+        (void)fMmio->read32(0x0000206CU, instdone);
+#ifdef KERNEL
+        IOLog("[IntelXeRCS] timeout: head=0x%x tail=0x%x acthd=0x%x instdone=0x%x s0=0x%x s2=0x%x -> resetting RCS0 (GDRST)\n",
+              localRes.headAfter, tailBytes, acthd, instdone, localRes.scratch0, localRes.scratch1);
+#endif
+        // Gen12 (Tiger Lake) per-engine RCS0 reset via GEN6_GDRST (0x941C), bit 1 = GRDOM_RENDER
+        (void)fMmio->write32(0x0000941CU, 0x00000002U);
+        for (uint32_t r = 0; r < 200U; ++r) {
+            uint32_t gdrst = 0;
+            if (fMmio->read32(0x0000941CU, gdrst) && ((gdrst & 0x00000002U) == 0U)) {
+                break;
+            }
+#ifdef KERNEL
+            IODelay(50);
+#endif
+        }
+        fGpuMayBeActive = false;
+        localRes.failureReason = localRes.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
+    }
+
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
-    if (localRes.fenceOk) {
-        fGpuMayBeActive = false;
-    } else {
-        localRes.failureReason = localRes.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
-    }
     if (outResult) { *outResult = localRes; }
     return localRes.fenceOk;
 }

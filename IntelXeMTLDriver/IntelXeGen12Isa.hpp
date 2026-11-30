@@ -21,10 +21,11 @@ constexpr uint32_t kEuOpMul     = 0x41U;
 constexpr uint32_t kEuOpNop     = 0x60U;
 constexpr uint32_t kEuOpSend    = 0x31U;
 
-// Gen12 SFIDs (bits 3:0 of DW0[27:24] in Gen12 send)
-constexpr uint32_t kSfidSampler   = 0x2U;
-constexpr uint32_t kSfidUrb       = 0xCU;
-constexpr uint32_t kSfidRenderCache = 0xCU; // DP_RC on Gen12
+// Gen12 (Xe-LP / Tiger Lake) SFIDs (Mesa gen_enums.h)
+constexpr uint32_t kSfidNull        = 0x0U;
+constexpr uint32_t kSfidSampler     = 0x2U;
+constexpr uint32_t kSfidRenderCache = 0x5U; // GEN_SFID_RENDER_CACHE (DP_RC)
+constexpr uint32_t kSfidUrb         = 0x6U; // GEN_SFID_URB
 
 // Gen12 64-byte RENDER_SURFACE_STATE (Tiger Lake PRM Vol 2d)
 struct RenderSurfaceState {
@@ -34,9 +35,10 @@ struct RenderSurfaceState {
 RenderSurfaceState buildRenderSurfaceStateBGRA8(uint64_t gpuVa, uint32_t width,
                                                 uint32_t height, uint32_t pitchBytes);
 
-// Assemble Gen12 EU ISA kernels into raw 128-bit instruction streams
+// Assemble Gen12 (Xe-LP / Tiger Lake) EU ISA kernels into exact 128-bit instruction streams
 std::vector<uint32_t> assembleGen12PassThroughVs();
-std::vector<uint32_t> assembleGen12SolidColorPs();
+std::vector<uint32_t> assembleGen12SolidColorPs(float r = 0.25f, float g = 0.75f,
+                                                float b = 1.0f, float a = 1.0f);
 std::vector<uint32_t> assembleGen12TexturedCompositePs();
 
 } // namespace IntelXe::Gen12
