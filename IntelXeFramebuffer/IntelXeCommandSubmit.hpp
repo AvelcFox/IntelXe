@@ -146,6 +146,8 @@ private:
     uint32_t              fSubmitSeq       = 0;
     uint32_t              fRcsSubmitSeq    = 0;
     uint32_t              fUserSurfPages[kMaxUserSurfaces] {};
+    bool                  fUserSurfMapped[kMaxUserSurfaces] {};
+    bool                  fPpgttTlbDirty   = false;
     bool                  fDoubleBuffered  = false;
     bool                  fShowingBack     = false;
     bool                  fGpuMayBeActive  = false;
@@ -153,6 +155,7 @@ private:
     bool                  fInitialized     = false;
 
     bool initializeRcsMocs();
+    bool invalidateGpuTlbs();
 };
 
 } // namespace IntelXe
