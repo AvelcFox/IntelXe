@@ -128,6 +128,9 @@ static void testRcsBatchTerminalMarkerHandling() {
     assert(getRcsBatchRingDwordCount(2U, 12U, ringDwords));
     assert(ringDwords == 12U);
     assert(!getRcsBatchRingDwordCount(2U, 11U, ringDwords));
+    assert(getRcsBatchRingDwordCount(kRcsMaxBatchDwords, 4096U, ringDwords));
+    assert(ringDwords == (kRcsMaxBatchDwords + 10U));
+    assert(!getRcsBatchRingDwordCount(kRcsMaxBatchDwords, ringDwords - 1U, ringDwords));
     assert(!getRcsBatchRingDwordCount(0U, 4096U, ringDwords));
 }
 
