@@ -943,8 +943,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
     __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
     __strong NSMutableArray<id<MTLResource>> *_retainedResources;
+    __strong NSError *_error;
     std::vector<XeBlitRectWire> _pendingHwBlits;
     std::vector<uint32_t> _pendingRcsBatch;
+    BOOL _commandEncodingFailed;
 }
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
@@ -971,7 +973,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (id<MTLCommandQueue>)commandQueue { return _queue; }
 - (BOOL)retainedReferences { return YES; }
 - (MTLCommandBufferStatus)status { return _status; }
-- (NSError *)error { return nil; }
+- (NSError *)error { return _error; }
 
 - (void)enqueue {
     if (_status == MTLCommandBufferStatusNotEnqueued) {
@@ -994,16 +996,28 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect {
     if (_pendingHwBlits.size() < 64U) {
         _pendingHwBlits.push_back(rect);
+    } else {
+        _commandEncodingFailed = YES;
     }
 }
 
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count {
-    if (dwords && count > 0 && count <= (1024U - _pendingRcsBatch.size())) {
-        _pendingRcsBatch.insert(_pendingRcsBatch.end(), dwords, dwords + count);
+    if (!dwords || count == 0U || _pendingRcsBatch.size() > 1024U ||
+        count > (1024U - _pendingRcsBatch.size())) {
+        _commandEncodingFailed = YES;
+        return;
     }
+    _pendingRcsBatch.insert(_pendingRcsBatch.end(), dwords, dwords + count);
 }
 
 - (void)commit {
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError) {
+        return;
+    }
+
     _status = MTLCommandBufferStatusCommitted;
     _status = MTLCommandBufferStatusScheduled;
     for (MTLCommandBufferHandler h in _scheduledHandlers) {
@@ -1011,21 +1025,45 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     [_scheduledHandlers removeAllObjects];
 
-    if ([_device isKindOfClass:[IntelXeMTLDevice class]]) {
+    BOOL submitOk = !_commandEncodingFailed;
+    NSInteger errorCode = _commandEncodingFailed ? 1 : 0;
+    NSString *errorText = _commandEncodingFailed
+        ? @"Command buffer exceeded the supported command or resource limit."
+        : nil;
+
+    if (submitOk && ![_device isKindOfClass:[IntelXeMTLDevice class]]) {
+        submitOk = NO;
+        errorCode = 2;
+        errorText = @"No IntelXe hardware device is attached to this command buffer.";
+    }
+
+    if (submitOk) {
         IntelXeMTLDevice *xeDev = (IntelXeMTLDevice *)_device;
-        if (!_pendingHwBlits.empty()) {
-            [xeDev submitHardwareBlitRects:_pendingHwBlits.data()
-                                     count:(uint32_t)_pendingHwBlits.size()];
-            _pendingHwBlits.clear();
+        if (!_pendingHwBlits.empty() &&
+            ![xeDev submitHardwareBlitRects:_pendingHwBlits.data()
+                                      count:(uint32_t)_pendingHwBlits.size()]) {
+            submitOk = NO;
+            errorCode = 3;
+            errorText = @"BCS0 command submission did not complete successfully.";
         }
-        if (!_pendingRcsBatch.empty()) {
-            [xeDev submitHardwareRcsBatch:_pendingRcsBatch.data()
-                                    count:(uint32_t)_pendingRcsBatch.size()];
-            _pendingRcsBatch.clear();
+        if (submitOk && !_pendingRcsBatch.empty() &&
+            ![xeDev submitHardwareRcsBatch:_pendingRcsBatch.data()
+                                     count:(uint32_t)_pendingRcsBatch.size()]) {
+            submitOk = NO;
+            errorCode = 4;
+            errorText = @"RCS0 command submission did not complete successfully.";
         }
     }
 
-    _status = MTLCommandBufferStatusCompleted;
+    if (submitOk) {
+        _status = MTLCommandBufferStatusCompleted;
+    } else {
+        _error = [NSError errorWithDomain:@"IntelXeMTLCommandBuffer"
+                                     code:errorCode
+                                 userInfo:@{NSLocalizedDescriptionKey: errorText ?: @"GPU command submission failed."}];
+        _status = MTLCommandBufferStatusError;
+    }
+
     for (MTLCommandBufferHandler h in _completedHandlers) {
         h(self);
     }
@@ -1033,6 +1071,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     // RCS submission is synchronous through the kernel fence, so resources may
     // be released only after the hardware submit attempt has returned.
     [_retainedResources removeAllObjects];
+    _pendingHwBlits.clear();
+    _pendingRcsBatch.clear();
 }
 
 - (void)waitUntilScheduled {}
