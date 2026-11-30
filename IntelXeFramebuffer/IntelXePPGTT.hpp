@@ -53,6 +53,7 @@ private:
     uint64_t              fPdPhys          = 0;
     uint64_t              fPtPhys[kMaxPtPages] {};
     int16_t               fPdToPtSlot[512] {};
+    uint16_t              fPdMappedPages[512] {};
     uint32_t              fNextPtIdx       = 0;
     bool                  fInitialized     = false;
 };
