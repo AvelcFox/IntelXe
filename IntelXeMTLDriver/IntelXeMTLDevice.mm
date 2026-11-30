@@ -4,6 +4,8 @@
 #import <IOSurface/IOSurface.h>
 #import <objc/runtime.h>
 #import <os/log.h>
+#include <cstdlib>
+#include <cstring>
 
 #include "IntelXeGen12Pipeline.hpp"
 
@@ -43,19 +45,277 @@
 - (void)endEncoding;
 @end
 
-@interface MTLIOAccelBuffer : NSObject
-- (instancetype)initWithDevice:(MTLIOAccelDevice *)device pointer:(void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options sysMemSize:(NSUInteger)sysMemSize vidMemSize:(NSUInteger)vidMemSize args:(void *)args argsSize:(uint32_t)argsSize deallocator:(void (^)(void *, NSUInteger))deallocator;
-@end
-
-@interface MTLIOAccelTexture : NSObject
-- (instancetype)initWithDevice:(MTLIOAccelDevice *)device descriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane field:(NSUInteger)field args:(void *)args argsSize:(uint32_t)argsSize;
-@end
-
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wprotocol"
+#pragma clang diagnostic ignored "-Wobjc-protocol-property-synthesis"
+#pragma clang diagnostic ignored "-Wproperty-attribute-mismatch"
 
 // ============================================================================
-// IntelXeMTLRenderPipelineState
+// IntelXeMTLBuffer
+// ============================================================================
+
+@interface IntelXeMTLBuffer : NSObject <MTLBuffer> {
+    void *_storage;
+    NSUInteger _length;
+    MTLResourceOptions _options;
+    BOOL _ownsStorage;
+    void (^_deallocator)(void *, NSUInteger);
+}
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+- (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options;
+- (instancetype)initWithDevice:(id<MTLDevice>)device bytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options;
+- (instancetype)initWithDevice:(id<MTLDevice>)device bytesNoCopy:(void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options deallocator:(void (^)(void *, NSUInteger))deallocator;
+@end
+
+@implementation IntelXeMTLBuffer
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options {
+    self = [super init];
+    if (self) {
+        _device = device;
+        _length = length;
+        _options = options;
+        _ownsStorage = YES;
+        size_t allocSize = (length > 0) ? ((length + 4095U) & ~4095U) : 4096U;
+        if (posix_memalign(&_storage, 4096U, allocSize) != 0) {
+            return nil;
+        }
+        memset(_storage, 0, allocSize);
+    }
+    return self;
+}
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device bytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options {
+    self = [self initWithDevice:device length:length options:options];
+    if (self && bytes && length > 0) {
+        memcpy(_storage, bytes, length);
+    }
+    return self;
+}
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device bytesNoCopy:(void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options deallocator:(void (^)(void *, NSUInteger))deallocator {
+    self = [super init];
+    if (self) {
+        _device = device;
+        _storage = pointer;
+        _length = length;
+        _options = options;
+        _ownsStorage = NO;
+        _deallocator = [deallocator copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_deallocator && _storage) {
+        _deallocator(_storage, _length);
+    } else if (_ownsStorage && _storage) {
+        free(_storage);
+    }
+    _storage = nullptr;
+}
+
+- (void *)contents { return _storage; }
+- (NSUInteger)length { return _length; }
+- (uint64_t)gpuAddress { return (uint64_t)(uintptr_t)_storage; }
+- (MTLStorageMode)storageMode { return (MTLStorageMode)((_options >> 4) & 0xF); }
+- (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_options & 0xF); }
+- (MTLResourceOptions)resourceOptions { return _options; }
+- (NSUInteger)allocatedSize { return (_length + 4095U) & ~4095U; }
+- (void)didModifyRange:(NSRange)range { (void)range; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
+
+@end
+
+// ============================================================================
+// IntelXeMTLTexture (supports both heap-backed and IOSurface-backed textures)
+// ============================================================================
+
+@interface IntelXeMTLTexture : NSObject <MTLTexture> {
+    IOSurfaceRef _iosurface;
+    NSUInteger _iosurfacePlane;
+    void *_heapPixels;
+    NSUInteger _bytesPerRow;
+    NSUInteger _bytesPerPixel;
+    MTLTextureDescriptor *_desc;
+}
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)desc iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
+- (void)clearWithColor:(MTLClearColor)color;
+@end
+
+static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
+    switch (fmt) {
+        case MTLPixelFormatA8Unorm:
+        case MTLPixelFormatR8Unorm:
+        case MTLPixelFormatR8Snorm:
+        case MTLPixelFormatR8Uint:
+        case MTLPixelFormatR8Sint:
+            return 1;
+        case MTLPixelFormatR16Unorm:
+        case MTLPixelFormatR16Float:
+        case MTLPixelFormatRG8Unorm:
+        case MTLPixelFormatDepth16Unorm:
+            return 2;
+        case MTLPixelFormatRGBA16Float:
+        case MTLPixelFormatRGBA16Unorm:
+        case MTLPixelFormatRG32Float:
+            return 8;
+        case MTLPixelFormatRGBA32Float:
+            return 16;
+        default:
+            return 4; // BGRA8Unorm, RGBA8Unorm, RGB10A2Unorm, etc.
+    }
+}
+
+@implementation IntelXeMTLTexture
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)desc iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane {
+    self = [super init];
+    if (self) {
+        _device = device;
+        _desc = [desc copy];
+        _iosurfacePlane = plane;
+        _bytesPerPixel = bytesPerPixelForFormat(desc.pixelFormat);
+        if (surface) {
+            CFRetain(surface);
+            _iosurface = surface;
+            _bytesPerRow = IOSurfaceGetBytesPerRowOfPlane(surface, plane);
+            if (_bytesPerRow == 0) {
+                _bytesPerRow = IOSurfaceGetBytesPerRow(surface);
+            }
+        } else {
+            _bytesPerRow = ((desc.width * _bytesPerPixel) + 63U) & ~63U;
+            size_t total = _bytesPerRow * (desc.height > 0 ? desc.height : 1U) * (desc.depth > 0 ? desc.depth : 1U);
+            if (total == 0) total = 4096U;
+            if (posix_memalign(&_heapPixels, 4096U, (total + 4095U) & ~4095U) != 0) {
+                return nil;
+            }
+            memset(_heapPixels, 0, total);
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_iosurface) {
+        CFRelease(_iosurface);
+        _iosurface = nullptr;
+    }
+    if (_heapPixels) {
+        free(_heapPixels);
+        _heapPixels = nullptr;
+    }
+}
+
+- (void)clearWithColor:(MTLClearColor)color {
+    if (_bytesPerPixel != 4) return;
+    uint8_t r = (uint8_t)(fmin(fmax(color.red, 0.0), 1.0) * 255.0);
+    uint8_t g = (uint8_t)(fmin(fmax(color.green, 0.0), 1.0) * 255.0);
+    uint8_t b = (uint8_t)(fmin(fmax(color.blue, 0.0), 1.0) * 255.0);
+    uint8_t a = (uint8_t)(fmin(fmax(color.alpha, 0.0), 1.0) * 255.0);
+    uint32_t bgra = ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+
+    uint8_t *base = nullptr;
+    if (_iosurface) {
+        IOSurfaceLock(_iosurface, 0, nullptr);
+        base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
+        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+    } else {
+        base = (uint8_t *)_heapPixels;
+    }
+    if (base) {
+        NSUInteger w = _desc.width;
+        NSUInteger h = _desc.height;
+        for (NSUInteger y = 0; y < h; ++y) {
+            uint32_t *row = (uint32_t *)(base + y * _bytesPerRow);
+            for (NSUInteger x = 0; x < w; ++x) {
+                row[x] = bgra;
+            }
+        }
+    }
+    if (_iosurface) {
+        IOSurfaceUnlock(_iosurface, 0, nullptr);
+    }
+}
+
+- (void)replaceRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level withBytes:(const void *)pixelBytes bytesPerRow:(NSUInteger)bytesPerRow {
+    (void)level;
+    if (!pixelBytes) return;
+    uint8_t *base = nullptr;
+    if (_iosurface) {
+        IOSurfaceLock(_iosurface, 0, nullptr);
+        base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
+        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+    } else {
+        base = (uint8_t *)_heapPixels;
+    }
+    if (base) {
+        NSUInteger rowBytes = region.size.width * _bytesPerPixel;
+        for (NSUInteger y = 0; y < region.size.height; ++y) {
+            uint8_t *dst = base + (region.origin.y + y) * _bytesPerRow + region.origin.x * _bytesPerPixel;
+            const uint8_t *src = (const uint8_t *)pixelBytes + y * bytesPerRow;
+            memcpy(dst, src, rowBytes);
+        }
+    }
+    if (_iosurface) {
+        IOSurfaceUnlock(_iosurface, 0, nullptr);
+    }
+}
+
+- (void)getBytes:(void *)pixelBytes bytesPerRow:(NSUInteger)bytesPerRow fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level {
+    (void)level;
+    if (!pixelBytes) return;
+    uint8_t *base = nullptr;
+    if (_iosurface) {
+        IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
+        base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
+        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+    } else {
+        base = (uint8_t *)_heapPixels;
+    }
+    if (base) {
+        NSUInteger rowBytes = region.size.width * _bytesPerPixel;
+        for (NSUInteger y = 0; y < region.size.height; ++y) {
+            const uint8_t *src = base + (region.origin.y + y) * _bytesPerRow + region.origin.x * _bytesPerPixel;
+            uint8_t *dst = (uint8_t *)pixelBytes + y * bytesPerRow;
+            memcpy(dst, src, rowBytes);
+        }
+    }
+    if (_iosurface) {
+        IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
+    }
+}
+
+- (MTLTextureType)textureType { return _desc.textureType; }
+- (MTLPixelFormat)pixelFormat { return _desc.pixelFormat; }
+- (NSUInteger)width { return _desc.width; }
+- (NSUInteger)height { return _desc.height; }
+- (NSUInteger)depth { return _desc.depth; }
+- (NSUInteger)mipmapLevelCount { return _desc.mipmapLevelCount; }
+- (NSUInteger)sampleCount { return _desc.sampleCount; }
+- (NSUInteger)arrayLength { return _desc.arrayLength; }
+- (MTLTextureUsage)usage { return _desc.usage; }
+- (MTLStorageMode)storageMode { return _desc.storageMode; }
+- (IOSurfaceRef)iosurface { return _iosurface; }
+- (NSUInteger)iosurfacePlane { return _iosurfacePlane; }
+- (BOOL)isFramebufferOnly { return NO; }
+- (BOOL)isShareable { return _iosurface != nullptr; }
+- (NSUInteger)allocatedSize { return _bytesPerRow * _desc.height; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
+
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat {
+    MTLTextureDescriptor *d = [_desc copy];
+    d.pixelFormat = pixelFormat;
+    return [[IntelXeMTLTexture alloc] initWithDevice:_device descriptor:d iosurface:_iosurface plane:_iosurfacePlane];
+}
+
+@end
+
+// ============================================================================
+// Pipeline / Sampler / DepthStencil States
 // ============================================================================
 
 @interface IntelXeMTLRenderPipelineState : NSObject <MTLRenderPipelineState>
@@ -66,27 +326,60 @@
 @end
 
 @implementation IntelXeMTLRenderPipelineState
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; }
+- (BOOL)threadgroupSizeMatchesTileSize { return NO; }
+- (NSUInteger)imageblockSampleLength { return 0; }
+- (BOOL)supportIndirectCommandBuffers { return NO; }
+@end
+
+@interface IntelXeMTLSamplerState : NSObject <MTLSamplerState>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+@implementation IntelXeMTLSamplerState
+@end
+
+@interface IntelXeMTLDepthStencilState : NSObject <MTLDepthStencilState>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+@implementation IntelXeMTLDepthStencilState
 @end
 
 // ============================================================================
 // IntelXeMTLRenderCommandEncoder
 // ============================================================================
 
-@interface IntelXeMTLRenderCommandEncoder : MTLIOAccelRenderCommandEncoder <MTLRenderCommandEncoder> {
+@interface IntelXeMTLRenderCommandEncoder : NSObject <MTLRenderCommandEncoder> {
     IntelXe::Gen12::Gen12BatchBuilder _batch;
     __strong IntelXeMTLRenderPipelineState *_pipeline;
+    __strong MTLRenderPassDescriptor *_passDesc;
 }
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLRenderPassDescriptor *)descriptor;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 @end
 
 @implementation IntelXeMTLRenderCommandEncoder
 
-- (instancetype)initWithCommandBuffer:(MTLIOAccelCommandBuffer *)commandBuffer
-                           descriptor:(MTLRenderPassDescriptor *)descriptor {
-    self = [super initWithCommandBuffer:commandBuffer descriptor:descriptor];
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLRenderPassDescriptor *)descriptor {
+    self = [super init];
     if (self) {
+        _device = device;
+        _passDesc = descriptor;
         _batch.emitPipelineSelect3D();
-        _batch.emitViewportAndRasterDefaults(1920U, 1080U);
+        uint32_t w = 1920U, h = 1080U;
+        if (descriptor && descriptor.colorAttachments[0].texture) {
+            id<MTLTexture> tex = descriptor.colorAttachments[0].texture;
+            w = (uint32_t)tex.width;
+            h = (uint32_t)tex.height;
+            if (descriptor.colorAttachments[0].loadAction == MTLLoadActionClear &&
+                [tex isKindOfClass:[IntelXeMTLTexture class]]) {
+                [(IntelXeMTLTexture *)tex clearWithColor:descriptor.colorAttachments[0].clearColor];
+            }
+        }
+        _batch.emitViewportAndRasterDefaults(w, h);
     }
     return self;
 }
@@ -96,6 +389,18 @@
         _pipeline = (IntelXeMTLRenderPipelineState *)pipelineState;
     }
 }
+
+- (void)setViewport:(MTLViewport)viewport { (void)viewport; }
+- (void)setScissorRect:(MTLScissorRect)rect { (void)rect; }
+- (void)setCullMode:(MTLCullMode)cullMode { (void)cullMode; }
+- (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding { (void)frontFacingWinding; }
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState { (void)depthStencilState; }
+- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
+- (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
+- (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
+- (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
+- (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index { (void)texture; (void)index; }
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { (void)sampler; (void)index; }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
            vertexStart:(NSUInteger)vertexStart
@@ -122,7 +427,6 @@
 - (void)endEncoding {
     _batch.emitPipeControlFlush(0ULL, 0U);
     _batch.emitBatchEnd();
-    [super endEncoding];
 }
 
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder {
@@ -135,12 +439,23 @@
 // IntelXeMTLBlitCommandEncoder
 // ============================================================================
 
-@interface IntelXeMTLBlitCommandEncoder : MTLIOAccelBlitCommandEncoder <MTLBlitCommandEncoder> {
+@interface IntelXeMTLBlitCommandEncoder : NSObject <MTLBlitCommandEncoder> {
     IntelXe::Gen12::Gen12BatchBuilder _batch;
 }
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
 
 @implementation IntelXeMTLBlitCommandEncoder
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device {
+    self = [super init];
+    if (self) {
+        _device = device;
+    }
+    return self;
+}
 
 - (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
     if (!buffer || !buffer.contents || range.location > buffer.length ||
@@ -168,9 +483,10 @@
             size);
 }
 
+- (void)synchronizeResource:(id<MTLResource>)resource { (void)resource; }
+
 - (void)endEncoding {
     _batch.emitBatchEnd();
-    [super endEncoding];
 }
 
 @end
@@ -179,17 +495,78 @@
 // IntelXeMTLCommandBuffer
 // ============================================================================
 
-@interface IntelXeMTLCommandBuffer : MTLIOAccelCommandBuffer <MTLCommandBuffer>
+@interface IntelXeMTLCommandBuffer : NSObject <MTLCommandBuffer> {
+    MTLCommandBufferStatus _status;
+    __strong id<MTLCommandQueue> _queue;
+    __strong id<MTLDevice> _device;
+    __strong NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
+    __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
+}
+@property (nonatomic, copy) NSString *label;
+- (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
 @end
 
 @implementation IntelXeMTLCommandBuffer
 
+- (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device {
+    self = [super init];
+    if (self) {
+        _queue = queue;
+        _device = device;
+        _status = MTLCommandBufferStatusNotEnqueued;
+        _scheduledHandlers = [NSMutableArray new];
+        _completedHandlers = [NSMutableArray new];
+    }
+    return self;
+}
+
+- (id<MTLDevice>)device { return _device; }
+- (id<MTLCommandQueue>)commandQueue { return _queue; }
+- (BOOL)retainedReferences { return YES; }
+- (MTLCommandBufferStatus)status { return _status; }
+- (NSError *)error { return nil; }
+
+- (void)enqueue {
+    if (_status == MTLCommandBufferStatusNotEnqueued) {
+        _status = MTLCommandBufferStatusEnqueued;
+    }
+}
+
+- (void)addScheduledHandler:(MTLCommandBufferHandler)block {
+    if (block) [_scheduledHandlers addObject:[block copy]];
+}
+
+- (void)addCompletedHandler:(MTLCommandBufferHandler)block {
+    if (block) [_completedHandlers addObject:[block copy]];
+}
+
+- (void)presentDrawable:(id<MTLDrawable>)drawable {
+    if (drawable) [drawable present];
+}
+
+- (void)commit {
+    _status = MTLCommandBufferStatusCommitted;
+    _status = MTLCommandBufferStatusScheduled;
+    for (MTLCommandBufferHandler h in _scheduledHandlers) {
+        h(self);
+    }
+    [_scheduledHandlers removeAllObjects];
+    _status = MTLCommandBufferStatusCompleted;
+    for (MTLCommandBufferHandler h in _completedHandlers) {
+        h(self);
+    }
+    [_completedHandlers removeAllObjects];
+}
+
+- (void)waitUntilScheduled {}
+- (void)waitUntilCompleted {}
+
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
-    return (id<MTLRenderCommandEncoder>)[[IntelXeMTLRenderCommandEncoder alloc] initWithCommandBuffer:self descriptor:descriptor];
+    return [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device descriptor:descriptor];
 }
 
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
-    return (id<MTLBlitCommandEncoder>)[[IntelXeMTLBlitCommandEncoder alloc] initWithCommandBuffer:self];
+    return [[IntelXeMTLBlitCommandEncoder alloc] initWithDevice:_device];
 }
 
 @end
@@ -198,17 +575,28 @@
 // IntelXeMTLCommandQueue
 // ============================================================================
 
-@interface IntelXeMTLCommandQueue : MTLIOAccelCommandQueue <MTLCommandQueue>
+@interface IntelXeMTLCommandQueue : MTLIOAccelCommandQueue <MTLCommandQueue> {
+    __weak id<MTLDevice> _xeDevice;
+}
+- (instancetype)initWithXeDevice:(MTLIOAccelDevice *)device descriptor:(MTLCommandQueueDescriptor *)descriptor;
 @end
 
 @implementation IntelXeMTLCommandQueue
 
+- (instancetype)initWithXeDevice:(MTLIOAccelDevice *)device descriptor:(MTLCommandQueueDescriptor *)descriptor {
+    self = [super initWithDevice:device descriptor:descriptor];
+    if (self) {
+        _xeDevice = (id<MTLDevice>)device;
+    }
+    return self;
+}
+
 - (id<MTLCommandBuffer>)commandBuffer {
-    return (id<MTLCommandBuffer>)[[IntelXeMTLCommandBuffer alloc] initWithQueue:self retainedReferences:YES];
+    return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
 }
 
 - (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences {
-    return (id<MTLCommandBuffer>)[[IntelXeMTLCommandBuffer alloc] initWithQueue:self retainedReferences:NO];
+    return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
 }
 
 @end
@@ -264,37 +652,14 @@
     [super doesNotRecognizeSelector:aSelector];
 }
 
-- (BOOL)isLowPower {
-    return YES;
-}
-
-- (BOOL)isHeadless {
-    return NO;
-}
-
-- (BOOL)isRemovable {
-    return NO;
-}
-
-- (BOOL)hasUnifiedMemory {
-    return YES;
-}
-
-- (uint64_t)recommendedMaxWorkingSetSize {
-    return 1536ULL * 1024ULL * 1024ULL;
-}
-
-- (NSUInteger)maxBufferLength {
-    return 256ULL * 1024ULL * 1024ULL;
-}
-
-- (MTLSize)maxThreadsPerThreadgroup {
-    return MTLSizeMake(1024, 1024, 64);
-}
-
-- (NSUInteger)maxThreadgroupMemoryLength {
-    return 32768;
-}
+- (BOOL)isLowPower { return YES; }
+- (BOOL)isHeadless { return NO; }
+- (BOOL)isRemovable { return NO; }
+- (BOOL)hasUnifiedMemory { return YES; }
+- (uint64_t)recommendedMaxWorkingSetSize { return 1536ULL * 1024ULL * 1024ULL; }
+- (NSUInteger)maxBufferLength { return 256ULL * 1024ULL * 1024ULL; }
+- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 64); }
+- (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
 
 - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
     switch (gpuFamily) {
@@ -325,7 +690,46 @@
 }
 
 - (id<MTLCommandQueue>)newCommandQueueWithDescriptor:(MTLCommandQueueDescriptor *)descriptor {
-    return (id<MTLCommandQueue>)[[IntelXeMTLCommandQueue alloc] initWithDevice:self descriptor:descriptor];
+    return [[IntelXeMTLCommandQueue alloc] initWithXeDevice:self descriptor:descriptor];
+}
+
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
+    return [[IntelXeMTLBuffer alloc] initWithDevice:self length:length options:options];
+}
+
+- (id<MTLBuffer>)newBufferWithBytes:(const void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options {
+    return [[IntelXeMTLBuffer alloc] initWithDevice:self bytes:pointer length:length options:options];
+}
+
+- (id<MTLBuffer>)newBufferWithBytesNoCopy:(void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options deallocator:(void (^)(void *, NSUInteger))deallocator {
+    return [[IntelXeMTLBuffer alloc] initWithDevice:self bytesNoCopy:pointer length:length options:options deallocator:deallocator];
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
+    return [[IntelXeMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:nullptr plane:0];
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane {
+    return [[IntelXeMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:iosurface plane:plane];
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane slice:(NSUInteger)slice {
+    (void)slice;
+    return [[IntelXeMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:iosurface plane:plane];
+}
+
+- (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
+    IntelXeMTLSamplerState *s = [IntelXeMTLSamplerState new];
+    s.device = self;
+    s.label = descriptor.label;
+    return s;
+}
+
+- (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)descriptor {
+    IntelXeMTLDepthStencilState *ds = [IntelXeMTLDepthStencilState new];
+    ds.device = self;
+    ds.label = descriptor.label;
+    return ds;
 }
 
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
@@ -334,13 +738,13 @@
         *error = nil;
     }
     IntelXeMTLRenderPipelineState *pso = [IntelXeMTLRenderPipelineState new];
-    pso.device = (id<MTLDevice>)self;
+    pso.device = self;
     pso.label = descriptor.label ?: @"IntelXeGen12PSO";
     const char *vsName = descriptor.vertexFunction.name.UTF8String;
     const char *fsName = descriptor.fragmentFunction.name.UTF8String;
     pso.vertexShader = IntelXe::Gen12::compileMetalFunctionToGen12(vsName, false);
     pso.fragmentShader = IntelXe::Gen12::compileMetalFunctionToGen12(fsName, true);
-    return (id<MTLRenderPipelineState>)pso;
+    return pso;
 }
 
 @end
