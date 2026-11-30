@@ -278,7 +278,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (self) {
         if (!desc || desc.storageMode != MTLStorageModeShared ||
             desc.textureType != MTLTextureType2D || desc.mipmapLevelCount != 1U ||
-            desc.sampleCount != 1U || desc.width == 0U || desc.height == 0U) {
+            desc.arrayLength != 1U || desc.sampleCount != 1U || desc.depth != 1U ||
+            desc.width == 0U || desc.height == 0U) {
             return nil;
         }
         const NSUInteger pixelBytes = bytesPerPixelForFormat(desc.pixelFormat);
@@ -2411,7 +2412,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane slice:(NSUInteger)slice {
-    (void)slice;
+    if (slice != 0U) return nil;
     return [[IntelXeMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:iosurface plane:plane];
 }
 
