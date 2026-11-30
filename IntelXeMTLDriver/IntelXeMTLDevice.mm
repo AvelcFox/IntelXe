@@ -2210,6 +2210,22 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences {
+    // The bring-up command buffer retains all bound resources until its
+    // synchronous submit completes; do not pretend to provide unretained mode.
+    return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
+}
+
+- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)descriptor
+                                               error:(NSError * _Nullable __autoreleasing *)error {
+    if (!descriptor || !descriptor.retainedReferences || descriptor.errorOptions != 0U) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"IntelXeMTLCommandQueue" code:1
+                userInfo:@{NSLocalizedDescriptionKey:
+                    @"Only retained command buffers without extended error options are supported."}];
+        }
+        return nil;
+    }
+    if (error) *error = nil;
     return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
 }
 
