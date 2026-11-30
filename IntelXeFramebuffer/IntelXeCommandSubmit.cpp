@@ -814,8 +814,18 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         IOLog("[IntelXeRCS] timeout: head=0x%x tail=0x%x acthd=0x%x instdone=0x%x s0=0x%x s2=0x%x -> resetting RCS0 (GDRST)\n",
               localRes.headAfter, tailBytes, acthd, instdone, localRes.scratch0, localRes.scratch1);
 #endif
-        // Gen12 (Tiger Lake) per-engine RCS0 reset via GEN6_GDRST (0x941C), bit 1 = GRDOM_RENDER
-        (void)fMmio->write32(0x0000941CU, 0x00000002U);
+        // Gen12 (Tiger Lake) per-engine RCS0 reset: RING_RESET_CTL (0x20D0) -> GEN6_GDRST (0x941C)
+        (void)fMmio->write32(0x000020D0U, 0x00010001U); // RESET_REQUEST = 1
+        for (uint32_t r = 0; r < 200U; ++r) {
+            uint32_t rctl = 0;
+            if (fMmio->read32(0x000020D0U, rctl) && ((rctl & 0x00000002U) != 0U)) {
+                break;
+            }
+#ifdef KERNEL
+            IODelay(50);
+#endif
+        }
+        (void)fMmio->write32(0x0000941CU, 0x00000002U); // GRDOM_RENDER
         for (uint32_t r = 0; r < 200U; ++r) {
             uint32_t gdrst = 0;
             if (fMmio->read32(0x0000941CU, gdrst) && ((gdrst & 0x00000002U) == 0U)) {
@@ -825,6 +835,7 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
             IODelay(50);
 #endif
         }
+        (void)fMmio->write32(0x000020D0U, 0x00010000U); // Clear RESET_REQUEST
         fGpuMayBeActive = false;
         localRes.failureReason = localRes.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
     }
