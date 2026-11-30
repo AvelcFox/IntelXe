@@ -108,7 +108,8 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _length = length;
         _options = options;
         _ownsStorage = YES;
-        if (length > (NSUIntegerMax - 4095U)) {
+        if (length == 0U || length > (16U * 1024U * 1024U) ||
+            length > (NSUIntegerMax - 4095U)) {
             return nil;
         }
         size_t allocSize = (length > 0) ? ((length + 4095U) & ~((NSUInteger)4095U)) : 4096U;
@@ -134,12 +135,15 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
     self = [super init];
     if (self) {
         _device = device;
+        if (!pointer || length == 0U || length > (16U * 1024U * 1024U) ||
+            length > (NSUIntegerMax - 4095U)) {
+            return nil;
+        }
         _storage = pointer;
         _length = length;
         _options = options;
         _ownsStorage = NO;
-        _allocatedLength = (length <= (NSUIntegerMax - 4095U))
-            ? ((length + 4095U) & ~((NSUInteger)4095U)) : 0U;
+        _allocatedLength = (length + 4095U) & ~((NSUInteger)4095U);
         _deallocator = [deallocator copy];
     }
     return self;
