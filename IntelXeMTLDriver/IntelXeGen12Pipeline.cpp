@@ -86,9 +86,9 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     emit(1U << 31);
     emit(0x00000000U);
 
-    // 3DSTATE_SF: ViewportTransformEnable=1
+    // 3DSTATE_SF DW1: ViewportTransformEnable is bit 1 on Gen12.
     emit(k3DStateSf);
-    emit(1U << 12);
+    emit(1U << 1);
     emit(0x00000000U);
     emit(0x00000000U);
 
@@ -99,9 +99,10 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     emit(0x00000000U);
     emit(0x00000000U);
 
-    // 3DSTATE_WM: ForceThreadDispatchEnable=ON (bits 20:19 = 2)
+    // 3DSTATE_WM: leave ForceThreadDispatchEnable in Normal mode (00b).
+    // EU dispatch is controlled by the shader-stage state, not forced through WM.
     emit(k3DStateWm);
-    emit(0x00100000U);
+    emit(0x00000000U);
 }
 
 void Gen12BatchBuilder::emitVertexBuffers(uint64_t vertexBufGpuVa, uint32_t strideBytes, uint32_t totalBytes) {
@@ -144,7 +145,8 @@ void Gen12BatchBuilder::emitShaderStages(uint64_t vsKernelOffset, uint64_t psKer
     emit64(psKernelOffset & ~0x3FULL);
     emit(0U);
     emit64(0ULL); // Scratch space
-    emit(63U << 23); // Max Threads per PSD = 63
+    // DW6: Max Threads per PSD = 63; enable SIMD16 pixel dispatch (bit 1).
+    emit((63U << 23) | (1U << 1));
     emit(0U);
     emit64(0ULL); // Kernel Start Pointer 1
     emit64(0ULL); // Kernel Start Pointer 2
