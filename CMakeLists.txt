@@ -68,3 +68,15 @@ target_compile_options(IntelXeFramebufferObj PRIVATE
     -Wall
     -Wextra
 )
+
+
+# Host-side structural tests for Gen12 command encoding and RCS batch validation.
+enable_testing()
+add_executable(test_gen12_pipeline
+    tests/test_gen12_pipeline.cpp
+    IntelXeMTLDriver/IntelXeGen12Pipeline.cpp
+    IntelXeMTLDriver/IntelXeGen12Isa.cpp
+)
+target_include_directories(test_gen12_pipeline PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(test_gen12_pipeline PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME gen12_pipeline_encoding COMMAND test_gen12_pipeline)
