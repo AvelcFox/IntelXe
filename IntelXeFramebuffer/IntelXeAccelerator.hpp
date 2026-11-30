@@ -82,7 +82,7 @@ public:
     bool isIdle() override;
 
     // Required pure-virtual overrides from IOGraphicsAccelerator2
-    IOMemoryDescriptor *getStampMemory(unsigned int *outSize) override;
+    IOMemoryDescriptor *getStampMemory(unsigned int *outOffset) override;
     IOAccelEventMachine2 *newEventMachine() override;
     IOAccelTask *createUserGPUTask() override;
     IOReturn populateAccelConfig(IOAccelConfig *config) override;

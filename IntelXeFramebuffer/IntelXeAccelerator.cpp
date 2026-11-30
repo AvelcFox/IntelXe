@@ -35,10 +35,10 @@ bool IntelXeEventMachine::init(IOGraphicsAccelerator2 *accel, uint32_t a, int b)
         return false;
     }
 
-    unsigned int sz = 0;
-    (void)xeAccel->getStampMemory(&sz);
+    unsigned int stampOff = 0;
+    (void)xeAccel->getStampMemory(&stampOff);
     void *stampBase = xeAccel->stampMemory();
-    if (!stampBase || sz < (4U * sizeof(uint32_t))) {
+    if (!stampBase || xeAccel->stampMemorySize() < (4U * sizeof(uint32_t))) {
         XE_ACCEL_LOG("IntelXeEventMachine::init() failed: usable stamp memory unavailable");
         fEmInitialized = false;
         return false;
@@ -190,8 +190,8 @@ bool IntelXeAccelerator::isIdle() {
     return true;
 }
 
-IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
-    constexpr uint32_t kStampMemBytes = 65536U; // 16 pages for up to 16 channels (4KB stride)
+IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outOffset) {
+    constexpr uint32_t kStampMemBytes = 65536U; // 16 pages for up to 16 channels
     if (!fStampDesc) {
         fStampDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, kStampMemBytes, 0);
@@ -213,10 +213,11 @@ IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outSize) {
             }
         }
     }
-    if (outSize) {
-        *outSize = fStampDesc ? kStampMemBytes : 0U;
+    if (outOffset) {
+        *outOffset = 0U;
     }
-    XE_ACCEL_LOG("getStampMemory() -> desc=%p addr=%p size=%u", fStampDesc, fStampAddr, outSize ? *outSize : 0U);
+    XE_ACCEL_LOG("getStampMemory() -> desc=%p addr=%p offset=0 size=%u",
+                 fStampDesc, fStampAddr, fStampDesc ? kStampMemBytes : 0U);
     return fStampDesc;
 }
 
