@@ -112,9 +112,6 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
     }
 
     const uint32_t neededPts = (pageCount + 511U) / 512U;
-    if (neededPts > (kMaxPtPages - fNextPtIdx)) {
-        return false;
-    }
 
     const GpuMemoryObject *tblObj = fMemMgr->getObject(fTableMemId);
     if (!tblObj || !tblObj->cpuVirtAddr) {
@@ -137,16 +134,37 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         }
     }
 
+    // Preflight every target PDE before changing any page-table memory.
+    // A zero PDE with a remembered PT slot is a previously unmapped region;
+    // reuse that slot instead of monotonically consuming the PT pool.
+    uint32_t newPtsRequired = 0;
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
         if (pd[pdIdx] != 0ULL) {
             return false;
         }
+        const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (rememberedSlot < 0) {
+            ++newPtsRequired;
+        } else if (static_cast<uint32_t>(rememberedSlot) >= fNextPtIdx ||
+                   static_cast<uint32_t>(rememberedSlot) >= kMaxPtPages) {
+            return false;
+        }
+    }
+    if (newPtsRequired > (kMaxPtPages - fNextPtIdx)) {
+        return false;
     }
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
-        const uint32_t ptSlot = fNextPtIdx + ptRel;
-        const uint32_t pdIdx  = startPdIdx + ptRel;
+        const uint32_t pdIdx = startPdIdx + ptRel;
+        uint32_t ptSlot = 0;
+        if (fPdToPtSlot[pdIdx] >= 0) {
+            ptSlot = static_cast<uint32_t>(fPdToPtSlot[pdIdx]);
+        } else {
+            ptSlot = fNextPtIdx++;
+            fPdToPtSlot[pdIdx] = static_cast<int16_t>(ptSlot);
+        }
+
         uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
         memset(pt, 0, static_cast<size_t>(kGgttPageSize));
 
@@ -158,10 +176,7 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         }
 
         pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
-        fPdToPtSlot[pdIdx] = static_cast<int16_t>(ptSlot);
     }
-
-    fNextPtIdx += neededPts;
     fMemMgr->flushCpuCache(fTableMemId);
     return true;
 }
