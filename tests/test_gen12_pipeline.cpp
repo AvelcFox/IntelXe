@@ -162,6 +162,9 @@ static void testTextureSampling() {
     assert(!resolveTexelIndex(-1, 4U, AddressMode::ClampToBorderColor, index));
     assert(sample(bytes, 1U, 2U, 1U, 0.5, 0.5, Filter::Nearest,
                   AddressMode::ClampToEdge, AddressMode::ClampToEdge) == 0U);
+    assert(sourceOverStraightAlpha(0x00000000U, 0x80402010U) == 0x80402010U);
+    assert(sourceOverStraightAlpha(0xFF112233U, 0x80402010U) == 0xFF112233U);
+    assert(sourceOverStraightAlpha(0x80FF0000U, 0x800000FFU) == 0xC0AA0055U);
 }
 
 int main() {
