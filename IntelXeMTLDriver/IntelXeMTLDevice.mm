@@ -2259,25 +2259,20 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 - (BOOL)isRemovable { return NO; }
 - (BOOL)hasUnifiedMemory { return YES; }
 - (uint64_t)recommendedMaxWorkingSetSize { return 1536ULL * 1024ULL * 1024ULL; }
-- (NSUInteger)maxBufferLength { return 256ULL * 1024ULL * 1024ULL; }
-- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 64); }
-- (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
+- (NSUInteger)maxBufferLength { return 16ULL * 1024ULL * 1024ULL; }
+- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1U, 1U, 1U); }
+- (NSUInteger)maxThreadgroupMemoryLength { return 0U; }
 
 - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
-    switch (gpuFamily) {
-        case MTLGPUFamilyCommon1:
-        case MTLGPUFamilyCommon2:
-        case MTLGPUFamilyCommon3:
-        case MTLGPUFamilyMac2:
-            return YES;
-        default:
-            return NO;
-    }
+    return gpuFamily == MTLGPUFamilyMac2;
 }
 
 - (BOOL)supportsFeatureSet:(MTLFeatureSet)featureSet {
-    (void)featureSet;
-    return YES;
+    return featureSet == MTLFeatureSet_macOS_GPUFamily2_v1;
+}
+
+- (BOOL)supportsTextureSampleCount:(NSUInteger)sampleCount {
+    return sampleCount == 1U;
 }
 
 - (id<MTLCommandQueue>)newCommandQueue {
