@@ -566,13 +566,33 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (NSUInteger)iosurfacePlane { return _iosurfacePlane; }
 - (BOOL)isFramebufferOnly { return NO; }
 - (BOOL)isShareable { return _iosurface != nullptr; }
-- (NSUInteger)allocatedSize { return _bytesPerRow * _desc.height; }
+- (NSUInteger)allocatedSize {
+    if (_iosurface) {
+        if (IOSurfaceGetPlaneCount(_iosurface) > 0U) {
+            const size_t pitch = IOSurfaceGetBytesPerRowOfPlane(_iosurface, _iosurfacePlane);
+            const size_t height = IOSurfaceGetHeightOfPlane(_iosurface, _iosurfacePlane);
+            return (pitch != 0U && height <= (SIZE_MAX / pitch)) ? pitch * height : 0U;
+        }
+        return IOSurfaceGetAllocSize(_iosurface);
+    }
+    return _heapAllocBytes;
+}
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
 
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat {
-    MTLTextureDescriptor *d = [_desc copy];
-    d.pixelFormat = pixelFormat;
-    return [[IntelXeMTLTexture alloc] initWithDevice:_device descriptor:d iosurface:_iosurface plane:_iosurfacePlane];
+    return pixelFormat == _desc.pixelFormat ? self : nil;
+}
+
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                    textureType:(MTLTextureType)textureType
+                                         levels:(NSRange)levelRange
+                                         slices:(NSRange)sliceRange {
+    if (pixelFormat != _desc.pixelFormat || textureType != MTLTextureType2D ||
+        levelRange.location != 0U || levelRange.length != 1U ||
+        sliceRange.location != 0U || sliceRange.length != 1U) {
+        return nil;
+    }
+    return self;
 }
 
 @end
