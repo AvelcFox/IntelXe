@@ -522,6 +522,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 }
 
+- (void)replaceRegion:(MTLRegion)region
+                mipmapLevel:(NSUInteger)level
+                      slice:(NSUInteger)slice
+                  withBytes:(const void *)pixelBytes
+                bytesPerRow:(NSUInteger)bytesPerRow
+              bytesPerImage:(NSUInteger)bytesPerImage {
+    if (slice != 0U || region.size.height > 0U &&
+        bytesPerRow > (SIZE_MAX / region.size.height) ||
+        bytesPerImage < bytesPerRow * region.size.height) return;
+    [self replaceRegion:region mipmapLevel:level withBytes:pixelBytes bytesPerRow:bytesPerRow];
+}
+
 - (void)getBytes:(void *)pixelBytes bytesPerRow:(NSUInteger)bytesPerRow fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level {
     if (level != 0U || !pixelBytes || region.origin.z != 0U || region.size.depth != 1U ||
         region.origin.x > _desc.width || region.origin.y > _desc.height ||
@@ -550,6 +562,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_iosurface) {
         IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
     }
+}
+
+- (void)getBytes:(void *)pixelBytes
+              bytesPerRow:(NSUInteger)bytesPerRow
+            bytesPerImage:(NSUInteger)bytesPerImage
+               fromRegion:(MTLRegion)region
+              mipmapLevel:(NSUInteger)level
+                    slice:(NSUInteger)slice {
+    if (slice != 0U || (region.size.height > 0U &&
+        bytesPerRow > (SIZE_MAX / region.size.height)) ||
+        bytesPerImage < bytesPerRow * region.size.height) return;
+    [self getBytes:pixelBytes bytesPerRow:bytesPerRow fromRegion:region mipmapLevel:level];
 }
 
 - (MTLTextureType)textureType { return _desc.textureType; }
