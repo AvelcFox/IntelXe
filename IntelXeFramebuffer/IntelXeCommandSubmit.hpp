@@ -65,7 +65,7 @@ public:
     static constexpr uint32_t kRcsStateHeapPages   = 16U;                   // 64 KB
     static constexpr uint32_t kRcsStateHeapBytes   = kRcsStateHeapPages * 4096U;
     static constexpr uint64_t kUserSurfaceBaseVa   = 0x0000000010000000ULL; // Stage N.1: 256 MB base for IOSurface/MTLTexture PPGTT mappings
-    static constexpr uint32_t kMaxUserSurfaces     = 8U;                    // Eight 16 MB user-surface slots use 64 of the 96 available PT pages
+    static constexpr uint32_t kMaxUserSurfaces     = 8U;                    // Eight 16 MB user-surface slots use 64 of the 128 available PT pages
     static constexpr uint32_t kUserSurfaceStride   = 0x01000000U;           // 16 MB per slot (4096 pages, 8 PT pages)
     static constexpr uint32_t kMaxUserSurfacePages = 4096U;                 // 16 MB max per mapped surface
     static_assert(kMaxUserSurfaces * ((kMaxUserSurfacePages + 511U) / 512U) + 16U
