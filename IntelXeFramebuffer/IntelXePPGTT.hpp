@@ -12,7 +12,7 @@ namespace IntelXe {
 class IntelXePPGTT {
 public:
     static constexpr uint32_t kMaxPtPages   = 96U; // 192 MB of PT coverage, including framebuffer/heap plus user surfaces
-    static constexpr uint32_t kTotalPages   = 3U + kMaxPtPages; // PML4 + PDPT + PD + PT[0..63]
+    static constexpr uint32_t kTotalPages   = 3U + kMaxPtPages; // PML4 + PDPT + PD + PT[0..95]
     static constexpr uint64_t kPtePresent   = (1ULL << 0);
     static constexpr uint64_t kPteWritable  = (1ULL << 1);
     static constexpr uint64_t kPdeFlags     = kPtePresent | kPteWritable;
