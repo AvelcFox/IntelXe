@@ -29,8 +29,9 @@ inline bool resolveTexelIndex(int64_t input, size_t extent,
             return true;
         case AddressMode::MirrorClampToEdge: {
             if (size > (INT64_MAX / 2)) return false;
-            const int64_t mirrored = input < 0 ? -input - 1 :
-                (input >= size ? (2 * size) - input - 1 : input);
+            int64_t mirrored = input;
+            if (input < 0) mirrored = input < -size ? size - 1 : -input - 1;
+            else if (input >= size) mirrored = input >= (2 * size) ? 0 : (2 * size) - input - 1;
             output = static_cast<size_t>(mirrored < 0 ? 0 : (mirrored >= size ? size - 1 : mirrored));
             return true;
         }
@@ -76,7 +77,13 @@ inline uint32_t sample(const uint8_t *base, size_t pitch,
                        Filter filter, AddressMode sMode, AddressMode tMode) {
     if (!base || width == 0U || height == 0U ||
         width > (std::numeric_limits<size_t>::max() / sizeof(uint32_t)) ||
-        pitch < width * sizeof(uint32_t)) return 0U;
+        pitch < width * sizeof(uint32_t) ||
+        height > (std::numeric_limits<size_t>::max() / pitch) ||
+        !std::isfinite(u) || !std::isfinite(v) ||
+        u < static_cast<double>(INT64_MIN) / static_cast<double>(width) ||
+        u > static_cast<double>(INT64_MAX) / static_cast<double>(width) ||
+        v < static_cast<double>(INT64_MIN) / static_cast<double>(height) ||
+        v > static_cast<double>(INT64_MAX) / static_cast<double>(height)) return 0U;
     if (filter == Filter::Nearest) {
         const int64_t x = static_cast<int64_t>(std::floor(u * static_cast<double>(width)));
         const int64_t y = static_cast<int64_t>(std::floor(v * static_cast<double>(height)));
