@@ -2532,7 +2532,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
             userInfo:@{NSLocalizedDescriptionKey: @"The supplied Metal functions do not match the required shader stages."}];
         return nil;
     }
-    if (descriptor.sampleCount != 1U) {
+    if (descriptor.rasterSampleCount != 1U) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:3
             userInfo:@{NSLocalizedDescriptionKey: @"Multisample render pipelines are not supported."}];
         return nil;
