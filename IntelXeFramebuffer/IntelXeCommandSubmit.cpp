@@ -404,12 +404,7 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     if ((idx & 1U) != 0U) {
         ring[idx++] = 0x00000000U;
     }
-    if (idx != expectedRingDwords || idx > ringCapacityDwords) {
-        localRes.failureReason = "rcs_ring_size_mismatch";
-        if (outResult) { *outResult = localRes; }
-        return false;
-    }
-    const uint32_t tailBytes = idx * static_cast<uint32_t>(sizeof(uint32_t));
+    const uint32_t tailBytes = idx * 4U;
     localRes.tailWritten = tailBytes;
 
     // 4. Populate Gen12 BCS0 Register State Context
@@ -737,7 +732,12 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     if ((idx & 1U) != 0U) {
         ring[idx++] = 0x00000000U;
     }
-    const uint32_t tailBytes = idx * 4U;
+    if (idx != expectedRingDwords || idx > ringCapacityDwords) {
+        localRes.failureReason = "rcs_ring_size_mismatch";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    const uint32_t tailBytes = idx * static_cast<uint32_t>(sizeof(uint32_t));
     localRes.tailWritten = tailBytes;
 
     memset(lrcState, 0, 256U);
