@@ -649,7 +649,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return fn;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues error:(NSError * _Nullable __autoreleasing *)error {
-    (void)constantValues;
+    if (constantValues) {
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:15
+            userInfo:@{NSLocalizedDescriptionKey: @"Function constants are not implemented."}];
+        return nil;
+    }
     id<MTLFunction> function = [self newFunctionWithName:name];
     if (error) {
         *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary" code:12
@@ -658,10 +662,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return function;
 }
 - (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
-    (void)constantValues;
-    id<MTLFunction> function = [self newFunctionWithName:name];
-    NSError *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary" code:12
-        userInfo:@{NSLocalizedDescriptionKey: @"The requested function is not present in this library."}];
+    id<MTLFunction> function = constantValues ? nil : [self newFunctionWithName:name];
+    NSError *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary"
+        code:(constantValues ? 15 : 12)
+        userInfo:@{NSLocalizedDescriptionKey:
+            (constantValues ? @"Function constants are not implemented."
+                            : @"The requested function is not present in this library.")}];
     if (completionHandler) completionHandler(function, error);
 }
 @end
