@@ -166,6 +166,8 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kIclDpll0Enable:
         case Regs::kTglDpll0Cfgcr0:
         case Regs::kGfxFlshCntlGen6:
+        case Regs::kGen12GfxTlbInvCr:
+        case Regs::kGen12BltTlbInvCr:
         case Regs::kGen8DePipeIsrA:
         case Regs::kGen8DePipeImrA:
         case Regs::kGen8DePipeIirA:
@@ -236,6 +238,8 @@ bool IntelXeMMIO::isAllowedHardwareWriteReg(uint32_t offset) {
         case Regs::kPlaneSurfLiveA:
         case Regs::kDdiBufCtlA:
         case Regs::kGfxFlshCntlGen6:
+        case Regs::kGen12GfxTlbInvCr:
+        case Regs::kGen12BltTlbInvCr:
         case Regs::kGen8DePipeIirA:
         case Regs::kCurCtlA:
         case Regs::kCurBaseA:
