@@ -1320,6 +1320,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) void (^commandFailure)(void);
+@property (nonatomic, copy) BOOL (^operationAllowed)(void);
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
 
@@ -1339,6 +1340,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         if (self.commandFailure) self.commandFailure();
         return;
     }
+    if (range.length == 0U) return;
+    if (self.operationAllowed && !self.operationAllowed()) return;
     memset((uint8_t *)buffer.contents + range.location, value, range.length);
 }
 
@@ -1356,6 +1359,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         if (self.commandFailure) self.commandFailure();
         return;
     }
+    if (size == 0U) return;
+    if (self.operationAllowed && !self.operationAllowed()) return;
     memmove((uint8_t *)destinationBuffer.contents + destinationOffset,
             (const uint8_t *)sourceBuffer.contents + sourceOffset,
             size);
@@ -1401,6 +1406,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         src.width <= (SIZE_MAX / sBpp) && dst.width <= (SIZE_MAX / dBpp) &&
         sBpr >= src.width * sBpp && dBpr >= dst.width * dBpp &&
         sourceSize.width <= (SIZE_MAX / sBpp);
+    if (copyOk && sourceSize.width > 0U && sourceSize.height > 0U &&
+        self.operationAllowed && !self.operationAllowed()) {
+        copyOk = NO;
+    }
     if (copyOk) {
         const NSUInteger rowBytes = sourceSize.width * sBpp;
         const BOOL reverseRows = sameTexture &&
@@ -1472,6 +1481,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     BOOL _commandEncodingFailed;
     BOOL _hasCpuFallback;
     BOOL _hasGpuRenderDraw;
+    BOOL _hasCpuBlitOperation;
     NSUInteger _renderEncoderCount;
 }
 @property (nonatomic, copy) NSString *label;
@@ -1481,6 +1491,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation;
 - (void)markGpuRenderDraw;
 - (void)registerRenderEncoder;
+- (BOOL)recordCpuBlitOperation;
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -1561,7 +1572,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation {
     if (!operation) return;
     _hasCpuFallback = YES;
-    if (_hasGpuRenderDraw || _renderEncoderCount != 1U ||
+    if (_hasGpuRenderDraw || _hasCpuBlitOperation || _renderEncoderCount != 1U ||
         _postSubmitOperations.count >= 64U) {
         _commandEncodingFailed = YES;
         return;
@@ -1571,7 +1582,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (void)markGpuRenderDraw {
     _hasGpuRenderDraw = YES;
-    if (_hasCpuFallback) _commandEncodingFailed = YES;
+    if (_hasCpuFallback || _hasCpuBlitOperation) _commandEncodingFailed = YES;
+}
+
+- (BOOL)recordCpuBlitOperation {
+    _hasCpuBlitOperation = YES;
+    if (_hasGpuRenderDraw || _hasCpuFallback) {
+        _commandEncodingFailed = YES;
+        return NO;
+    }
+    return YES;
 }
 
 - (void)registerRenderEncoder {
@@ -1750,6 +1770,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         [[IntelXeMTLBlitCommandEncoder alloc] initWithDevice:_device];
     enc.commandFailure = ^{
         _commandEncodingFailed = YES;
+    };
+    enc.operationAllowed = ^{
+        return [self recordCpuBlitOperation];
     };
     return enc;
 }
