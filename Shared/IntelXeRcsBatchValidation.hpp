@@ -1,0 +1,35 @@
+#pragma once
+
+#include <cstdint>
+
+namespace IntelXe {
+
+constexpr uint32_t kRcsMiNoop = 0x00000000U;
+constexpr uint32_t kRcsMiBatchBufferEnd = 0x05000000U;
+constexpr uint32_t kRcsMaxBatchDwords = 1024U;
+
+inline bool getRcsBatchPayloadDwordCount(const uint32_t *dwords,
+                                        uint32_t dwordCount,
+                                        uint32_t &outPayloadDwords) {
+    outPayloadDwords = 0U;
+    if (!dwords || dwordCount == 0U || dwordCount > kRcsMaxBatchDwords) {
+        return false;
+    }
+
+    uint32_t payloadCount = dwordCount;
+    if (dwords[payloadCount - 1U] == kRcsMiBatchBufferEnd) {
+        --payloadCount;
+    } else if (payloadCount >= 2U &&
+               dwords[payloadCount - 2U] == kRcsMiBatchBufferEnd &&
+               dwords[payloadCount - 1U] == kRcsMiNoop) {
+        payloadCount -= 2U;
+    }
+
+    if (payloadCount == 0U) {
+        return false;
+    }
+    outPayloadDwords = payloadCount;
+    return true;
+}
+
+} // namespace IntelXe
