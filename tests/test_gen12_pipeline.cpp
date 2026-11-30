@@ -145,6 +145,32 @@ static void testRcsBatchTerminalMarkerHandling() {
 
 
 static void testRcsCommandWhitelist() {
+    Gen12BatchBuilder generated;
+    generated.emitPipelineSelect3D();
+    generated.emitPipeControlFlush();
+    generated.emitStateBaseAddress(0x0300C000ULL, 0x03000000ULL,
+                                   0x03004000ULL, 0x03008000ULL);
+    generated.emitUrbDefaultPartitioning();
+    generated.emitStatePointers(0U, 0x40U, 0U);
+    generated.emitNullDepthBuffer();
+    generated.emitViewportAndRasterDefaults(1920U, 1080U);
+    generated.emitVertexBuffers(0x0300C000ULL, 16U, 48U);
+    generated.emitVertexElementsFloat4();
+    generated.emitShaderStages(kVsKernelOffset, kPsSolidKernelOffset, true);
+    generated.emitDrawPrimitive(3U, 1U, 0U, 4U);
+    assert(validateRcsBatchCommands(generated.data(),
+                                    static_cast<uint32_t>(generated.dwordCount())));
+
+    const uint32_t badSba[] = {
+        Gen12::kStateBaseAddress,
+        0xDEAD0011U, 0U, 0x00010000U,
+        0x03000011U, 0U, 0x03004011U, 0U,
+        0x00000011U, 0U, 0x03008011U, 0U,
+        0x00004001U, 0x00004001U, 1U, 0x00004001U,
+        0U, 0U, 0U, 0U, 0U, 0U
+    };
+    assert(!validateRcsBatchCommands(badSba, 22U));
+
     const uint32_t safeBatch[] = {
         Gen12::kPipelineSelect3D,
         Gen12::kPipeControl,
