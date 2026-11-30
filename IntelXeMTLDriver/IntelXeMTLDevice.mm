@@ -1177,6 +1177,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _didEndEncoding = YES;
     if (_encodingFailed) {
         _batchSubmit = nil;
+        _postSubmit = nil;
+        _resourceRetain = nil;
+        _commandFailure = nil;
         return;
     }
     _batch.emitPipeControlFlush(0ULL, 0U);
@@ -1189,6 +1192,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     _batchSubmit = nil;
     _postSubmit = nil;
+    _resourceRetain = nil;
+    _commandFailure = nil;
 }
 
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder {
@@ -1534,7 +1539,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             }
         }
                                                     postSubmit:^(dispatch_block_t operation) {
-            [self appendPostSubmitOperation:operation];
+            __weak IntelXeMTLCommandBuffer *weakSelf = self;
+            [weakSelf appendPostSubmitOperation:operation];
         }
                                                 commandFailure:^{
             _commandEncodingFailed = YES;
