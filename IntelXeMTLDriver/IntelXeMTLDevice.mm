@@ -613,6 +613,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     BOOL _hasScissor;
     void (^_batchSubmit)(const uint32_t *, size_t);
     void (^_resourceRetain)(id<MTLResource>);
+    void (^_commandFailure)(void);
     BOOL _didEndEncoding;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -620,7 +621,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithDevice:(id<MTLDevice>)device
                     descriptor:(MTLRenderPassDescriptor *)descriptor
                    batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
-                 resourceRetain:(void (^)(id<MTLResource>))resourceRetain;
+                 resourceRetain:(void (^)(id<MTLResource>))resourceRetain
+                 commandFailure:(void (^)(void))commandFailure;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 @end
 
@@ -629,13 +631,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithDevice:(id<MTLDevice>)device
                     descriptor:(MTLRenderPassDescriptor *)descriptor
                    batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
-                 resourceRetain:(void (^)(id<MTLResource>))resourceRetain {
+                 resourceRetain:(void (^)(id<MTLResource>))resourceRetain
+                 commandFailure:(void (^)(void))commandFailure {
     self = [super init];
     if (self) {
         _device = device;
         _passDesc = descriptor;
         _batchSubmit = [batchSubmit copy];
         _resourceRetain = [resourceRetain copy];
+        _commandFailure = [commandFailure copy];
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
         if (descriptor && descriptor.colorAttachments[0].texture) {
@@ -662,6 +666,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState {
     if (![pipelineState isKindOfClass:[IntelXeMTLRenderPipelineState class]]) {
         _pipeline = nil;
+        if (_commandFailure) _commandFailure();
         return;
     }
 
@@ -690,6 +695,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         ![buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
         _vertexBuffer = nil;
         _vertexBufferOffset = 0U;
+        if (_commandFailure) _commandFailure();
         return;
     }
     _vertexBuffer = buffer;
@@ -702,6 +708,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (!bytes || length == 0U || length > (4U * 1024U * 1024U) || index != 0U) {
         _vertexBuffer = nil;
         _vertexBufferOffset = 0U;
+        if (_commandFailure) _commandFailure();
         return;
     }
     IntelXeMTLBuffer *transient =
@@ -714,18 +721,28 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
-    if (index < 8) {
-        _fragTextures[index] = [texture isKindOfClass:[IntelXeMTLTexture class]] ? (IntelXeMTLTexture *)texture : nil;
-        if (_fragTextures[index] && _resourceRetain) {
-            _resourceRetain(_fragTextures[index]);
-        }
+    if (index >= 8U) {
+        if (_commandFailure) _commandFailure();
+        return;
+    }
+    _fragTextures[index] = [texture isKindOfClass:[IntelXeMTLTexture class]]
+        ? (IntelXeMTLTexture *)texture : nil;
+    if (texture && !_fragTextures[index]) {
+        if (_commandFailure) _commandFailure();
+        return;
+    }
+    if (_fragTextures[index] && _resourceRetain) {
+        _resourceRetain(_fragTextures[index]);
     }
 }
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
-    if (index < 8U) {
-        _fragSamplers[index] = [sampler isKindOfClass:[IntelXeMTLSamplerState class]]
-            ? (IntelXeMTLSamplerState *)sampler : nil;
+    if (index >= 8U) {
+        if (_commandFailure) _commandFailure();
+        return;
     }
+    _fragSamplers[index] = [sampler isKindOfClass:[IntelXeMTLSamplerState class]]
+        ? (IntelXeMTLSamplerState *)sampler : nil;
+    if (sampler && !_fragSamplers[index] && _commandFailure) _commandFailure();
 }
 
 - (void)compositeBoundTextureIntoTarget {
@@ -806,11 +823,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         gen12Topo = 5U;
     } else if (primitiveType == MTLPrimitiveTypeLine) {
         gen12Topo = 2U;
+    } else if (primitiveType == MTLPrimitiveTypeLineStrip) {
+        gen12Topo = 3U;
     } else if (primitiveType == MTLPrimitiveTypePoint) {
         gen12Topo = 1U;
+    } else {
+        if (_commandFailure) _commandFailure();
+        return;
     }
-    if (!_pipeline || vertexCount == 0U || vertexCount > UINT32_MAX ||
+    if (vertexCount == 0U || instanceCount == 0U) return;
+    if (!_pipeline || vertexCount > UINT32_MAX ||
         vertexStart > UINT32_MAX || instanceCount > UINT32_MAX) {
+        if (_commandFailure) _commandFailure();
         return;
     }
 
@@ -819,6 +843,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         const uint64_t baseGpuVa = [buffer gpuAddress];
         if (baseGpuVa == 0ULL || _vertexBufferOffset > buffer.length ||
             baseGpuVa > (UINT64_MAX - _vertexBufferOffset)) {
+            if (_commandFailure) _commandFailure();
             return;
         }
         const NSUInteger availableBytes = buffer.length - _vertexBufferOffset;
@@ -826,6 +851,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         const uint64_t drawBytes = static_cast<uint64_t>(vertexCount) * 16ULL;
         if (firstByte > availableBytes || drawBytes > (availableBytes - firstByte) ||
             availableBytes > UINT32_MAX) {
+            if (_commandFailure) _commandFailure();
             return;
         }
         _batch.emitVertexBuffers(baseGpuVa + _vertexBufferOffset, 16U,
@@ -833,6 +859,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _batch.emitVertexElementsFloat4();
     } else if (vertexStart > 3U || vertexCount > (3U - vertexStart)) {
         // The built-in fallback buffer contains exactly three float4 vertices.
+        if (_commandFailure) _commandFailure();
         return;
     }
 
@@ -849,8 +876,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                     indexType:(MTLIndexType)indexType
                   indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset {
-    (void)indexType; (void)indexBuffer; (void)indexBufferOffset;
-    [self drawPrimitives:primitiveType vertexStart:0 vertexCount:indexCount instanceCount:1];
+    (void)primitiveType; (void)indexCount; (void)indexType;
+    (void)indexBuffer; (void)indexBufferOffset;
+    // Indexed draws require an index-buffer binding and VF index state. Never
+    // reinterpret indexCount as a non-indexed vertexCount.
+    if (_commandFailure) _commandFailure();
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
@@ -1147,6 +1177,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             if (resource) {
                 [_retainedResources addObject:resource];
             }
+        }
+                                                commandFailure:^{
+            _commandEncodingFailed = YES;
         }];
     // Render-pass clears are handled against the selected texture by the render
     // encoder. Do not enqueue a hard-coded 16x16 BCS blit here: it would modify
