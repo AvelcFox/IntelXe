@@ -2,9 +2,8 @@
 
 #include <stdint.h>
 
-// Verified Intel Tiger Lake (Gen12 / Xe-LP) Display Engine MMIO Register Offsets
-// Sources: Intel Tiger Lake PRM / Linux drivers/gpu/drm/i915
-// NOTE: Stage 2.1 does NOT read or write MMIO yet. These definitions are prepared for Stage 2.2+.
+// Intel Tiger Lake (Gen12 / Xe-LP) MMIO register offsets.
+// Register writes remain gated by IntelXeMMIO's explicit hardware-write allowlist.
 
 namespace IntelXe::Regs {
 
