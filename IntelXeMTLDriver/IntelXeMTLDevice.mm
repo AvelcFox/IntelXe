@@ -200,6 +200,23 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 - (NSUInteger)allocatedSize { return _allocatedLength; }
 - (void)didModifyRange:(NSRange)range { (void)range; }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
+- (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeTracked; }
+- (id<MTLHeap>)heap { return nil; }
+- (NSUInteger)heapOffset { return 0U; }
+- (BOOL)isAliasable { return NO; }
+- (void)makeAliasable {}
+- (void)addDebugMarker:(NSString *)marker range:(NSRange)range { (void)marker; (void)range; }
+- (void)removeAllDebugMarkers {}
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                    offset:(NSUInteger)offset
+                               bytesPerRow:(NSUInteger)bytesPerRow {
+    (void)descriptor; (void)offset; (void)bytesPerRow;
+    return nil;
+}
+- (id<MTLBuffer>)newRemoteBufferViewForDevice:(id<MTLDevice>)device {
+    (void)device;
+    return nil;
+}
 
 @end
 
@@ -576,6 +593,19 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     [self getBytes:pixelBytes bytesPerRow:bytesPerRow fromRegion:region mipmapLevel:level];
 }
 
+- (id<MTLTexture>)parentTexture { return nil; }
+- (NSUInteger)parentRelativeLevel { return 0U; }
+- (NSUInteger)parentRelativeSlice { return 0U; }
+- (id<MTLBuffer>)buffer { return nil; }
+- (NSUInteger)bufferOffset { return 0U; }
+- (NSUInteger)bufferBytesPerRow { return 0U; }
+- (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeTracked; }
+- (id<MTLHeap>)heap { return nil; }
+- (NSUInteger)heapOffset { return 0U; }
+- (BOOL)isAliasable { return NO; }
+- (void)makeAliasable {}
+- (void)addDebugMarker:(NSString *)marker range:(NSRange)range { (void)marker; (void)range; }
+- (void)removeAllDebugMarkers {}
 - (MTLTextureType)textureType { return _desc.textureType; }
 - (MTLPixelFormat)pixelFormat { return _desc.pixelFormat; }
 - (NSUInteger)width { return _desc.width; }
