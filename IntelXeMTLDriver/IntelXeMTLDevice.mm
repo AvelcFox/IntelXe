@@ -2112,9 +2112,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return nil;
     }
     if (descriptor.colorAttachments[0].blendingEnabled ||
+        descriptor.colorAttachments[0].writeMask != MTLColorWriteMaskAll ||
         descriptor.depthAttachmentPixelFormat != MTLPixelFormatInvalid ||
         descriptor.stencilAttachmentPixelFormat != MTLPixelFormatInvalid ||
-        descriptor.alphaToCoverageEnabled || descriptor.alphaToOneEnabled) {
+        descriptor.alphaToCoverageEnabled || descriptor.alphaToOneEnabled ||
+        !descriptor.rasterizationEnabled) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:5
             userInfo:@{NSLocalizedDescriptionKey: @"Blending, depth/stencil attachments, and alpha-to-coverage are not implemented."}];
         return nil;
