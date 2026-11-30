@@ -946,7 +946,9 @@ bool IntelXeCommandSubmit::unmapUserSurface(uint32_t slot) {
     }
     const uint64_t va = kUserSurfaceBaseVa + static_cast<uint64_t>(idx) * kUserSurfaceStride;
     const bool ok = fPpgtt.unmapRange(va, fUserSurfPages[idx]);
-    fUserSurfPages[idx] = 0;
+    if (ok) {
+        fUserSurfPages[idx] = 0;
+    }
     return ok;
 }
 
