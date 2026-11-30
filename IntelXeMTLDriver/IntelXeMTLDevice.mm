@@ -1366,6 +1366,40 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             size);
 }
 
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture toTexture:(id<MTLTexture>)destinationTexture {
+    if (!sourceTexture || !destinationTexture ||
+        sourceTexture.width != destinationTexture.width ||
+        sourceTexture.height != destinationTexture.height) {
+        if (self.commandFailure) self.commandFailure();
+        return;
+    }
+    const MTLOrigin origin = {0U, 0U, 0U};
+    const MTLSize size = {sourceTexture.width, sourceTexture.height, 1U};
+    [self copyFromTexture:sourceTexture sourceSlice:0U sourceLevel:0U
+             sourceOrigin:origin sourceSize:size toTexture:destinationTexture
+          destinationSlice:0U destinationLevel:0U destinationOrigin:origin];
+}
+
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+              toTexture:(id<MTLTexture>)destinationTexture
+       destinationSlice:(NSUInteger)destinationSlice
+       destinationLevel:(NSUInteger)destinationLevel {
+    if (!sourceTexture || !destinationTexture ||
+        sourceTexture.width != destinationTexture.width ||
+        sourceTexture.height != destinationTexture.height) {
+        if (self.commandFailure) self.commandFailure();
+        return;
+    }
+    const MTLOrigin origin = {0U, 0U, 0U};
+    const MTLSize size = {sourceTexture.width, sourceTexture.height, 1U};
+    [self copyFromTexture:sourceTexture sourceSlice:sourceSlice sourceLevel:sourceLevel
+             sourceOrigin:origin sourceSize:size toTexture:destinationTexture
+          destinationSlice:destinationSlice destinationLevel:destinationLevel
+         destinationOrigin:origin];
+}
+
 - (void)copyFromTexture:(id<MTLTexture>)sourceTexture
             sourceSlice:(NSUInteger)sourceSlice
             sourceLevel:(NSUInteger)sourceLevel
@@ -1434,6 +1468,50 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (resource && [resource respondsToSelector:@selector(storageMode)] &&
         ((id<MTLResource>)resource).storageMode != MTLStorageModeShared &&
         self.commandFailure) self.commandFailure();
+}
+
+- (void)generateMipmapsForTexture:(id<MTLTexture>)texture {
+    if (texture && texture.mipmapLevelCount > 1U && self.commandFailure) self.commandFailure();
+}
+
+- (void)optimizeContentsForGPUAccess:(id<MTLResource>)resource {
+    if (resource && [resource respondsToSelector:@selector(storageMode)] &&
+        ((id<MTLResource>)resource).storageMode != MTLStorageModeShared &&
+        self.commandFailure) self.commandFailure();
+}
+
+- (void)optimizeContentsForCPUAccess:(id<MTLResource>)resource {
+    if (resource && [resource respondsToSelector:@selector(storageMode)] &&
+        ((id<MTLResource>)resource).storageMode != MTLStorageModeShared &&
+        self.commandFailure) self.commandFailure();
+}
+
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+             toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice
+      destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin
+       destinationSize:(MTLSize)destinationSize {
+    (void)sourceBuffer; (void)sourceOffset; (void)destinationTexture;
+    (void)destinationSlice; (void)destinationLevel; (void)destinationOrigin;
+    (void)destinationSize;
+    if (self.commandFailure) self.commandFailure();
+}
+
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize
+                toBuffer:(id<MTLBuffer>)destinationBuffer
+       destinationOffset:(NSUInteger)destinationOffset
+  destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
+destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+    (void)sourceTexture; (void)sourceSlice; (void)sourceLevel; (void)sourceOrigin;
+    (void)sourceSize; (void)destinationBuffer; (void)destinationOffset;
+    (void)destinationBytesPerRow; (void)destinationBytesPerImage;
+    if (self.commandFailure) self.commandFailure();
 }
 
 - (void)endEncoding {
