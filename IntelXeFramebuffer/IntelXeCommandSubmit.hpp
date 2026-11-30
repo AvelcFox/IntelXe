@@ -68,6 +68,9 @@ public:
     static constexpr uint32_t kMaxUserSurfaces     = 8U;                    // Eight 16 MB user-surface slots fit the 64-PT PPGTT window
     static constexpr uint32_t kUserSurfaceStride   = 0x01000000U;           // 16 MB per slot (4096 pages, 8 PT pages)
     static constexpr uint32_t kMaxUserSurfacePages = 4096U;                 // 16 MB max per mapped surface
+    static_assert(kMaxUserSurfaces * ((kMaxUserSurfacePages + 511U) / 512U) + 16U
+                  <= IntelXePPGTT::kMaxPtPages,
+                  "PPGTT must cover all user surfaces plus framebuffer and state-heap mappings");
     static constexpr uint32_t kRingPages           = 4U;  // 16 KB Ring Buffer
     static constexpr uint32_t kMaxBatchRects       = 500U;
     static constexpr uint32_t kRcsLrcaPages        = 14U; // Gen12 Tiger Lake RCS0 LRCA = 14 pages (56 KB)
