@@ -90,6 +90,17 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             return fProvider->setScanoutVisible(showGpuSurface) ? kIOReturnSuccess : kIOReturnError;
         }
 
+        case kIntelXeSelectorSubmitRcsBatch: {
+            if (!arguments->structureInput || arguments->structureInputSize == 0 ||
+                (arguments->structureInputSize % sizeof(uint32_t)) != 0 ||
+                arguments->structureInputSize > 4096U) {
+                return kIOReturnBadArgument;
+            }
+            const uint32_t dwordCount = static_cast<uint32_t>(arguments->structureInputSize / sizeof(uint32_t));
+            const auto *dwords = static_cast<const uint32_t *>(arguments->structureInput);
+            return fProvider->submitUserRcsBatch(dwords, dwordCount) ? kIOReturnSuccess : kIOReturnError;
+        }
+
         default:
             return kIOReturnUnsupported;
     }

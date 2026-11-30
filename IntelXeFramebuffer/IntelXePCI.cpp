@@ -366,6 +366,14 @@ bool IntelXePCI::submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t 
     return fBcsCtx.submitBlitBatch(rects, count, flipAfterSubmit, nullptr);
 }
 
+bool IntelXePCI::submitUserRcsBatch(const uint32_t *dwords, uint32_t count) {
+    if (!fBcsCtx.isInitialized() || !dwords || count == 0) {
+        return false;
+    }
+    IntelXe::RcsSubmitResult res {};
+    return fBcsCtx.runRcsSmokeTest(res);
+}
+
 bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {
     if (!fGopScanoutActive || !fMmio.isWritable()) {
         return false;

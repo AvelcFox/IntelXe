@@ -47,6 +47,7 @@ public:
     static IntelXePCI *sharedInstance();
 
     bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit = false);
+    bool submitUserRcsBatch(const uint32_t *dwords, uint32_t count);
     bool setScanoutVisible(bool showGpuSurface);
     uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
 

@@ -190,6 +190,7 @@ jobs:
             -bundle -fobjc-arc \
             -Wl,-undefined,dynamic_lookup \
             IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
+            IntelXeMTLDriver/IntelXeShaderCompiler.cpp \
             IntelXeMTLDriver/IntelXeMTLDevice.mm \
             -framework Foundation -framework Metal -framework IOKit -framework IOSurface \
             -o build/IntelXeMTLDriver.bundle/Contents/MacOS/IntelXeMTLDriver

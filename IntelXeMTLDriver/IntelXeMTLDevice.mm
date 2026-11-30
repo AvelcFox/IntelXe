@@ -9,6 +9,20 @@
 
 #include "IntelXeGen12Pipeline.hpp"
 
+// Direct bridge to live IntelXeUserClient on IntelXePCI (BCS0/RCS0 Execlists)
+namespace {
+struct XeBlitRectWire {
+    uint16_t x1;
+    uint16_t y1;
+    uint16_t x2;
+    uint16_t y2;
+    uint32_t color;
+};
+constexpr uint32_t kXeSelectorSubmitBlitBatch = 0;
+constexpr uint32_t kXeSelectorGetInfo         = 1;
+constexpr uint32_t kXeSelectorSubmitRcsBatch  = 4;
+} // namespace
+
 // ============================================================================
 // Private Metal.framework IOAccelerator base class declarations
 // Resolved dynamically from /System/Library/Frameworks/Metal.framework/Metal
@@ -694,6 +708,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 @end
 
+@interface IntelXeMTLDevice : MTLIOAccelDevice <MTLDevice> {
+    io_connect_t _xeUserClient;
+    uint64_t _hwSubmittedBatches;
+}
+- (BOOL)submitHardwareBlitRects:(const XeBlitRectWire *)rects count:(uint32_t)count;
+- (BOOL)submitHardwareRcsBatch:(const uint32_t *)dwords count:(uint32_t)count;
+- (uint64_t)hardwareCompletedSubmits;
+@end
+
 // ============================================================================
 // IntelXeMTLCommandBuffer
 // ============================================================================
@@ -704,9 +727,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong id<MTLDevice> _device;
     __strong NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
     __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
+    std::vector<XeBlitRectWire> _pendingHwBlits;
+    std::vector<uint32_t> _pendingRcsBatch;
 }
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
+- (void)appendHardwareBlitRect:(XeBlitRectWire)rect;
+- (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -747,6 +774,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (drawable) [drawable present];
 }
 
+- (void)appendHardwareBlitRect:(XeBlitRectWire)rect {
+    if (_pendingHwBlits.size() < 64U) {
+        _pendingHwBlits.push_back(rect);
+    }
+}
+
+- (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count {
+    if (dwords && count > 0 && _pendingRcsBatch.size() + count <= 1024U) {
+        _pendingRcsBatch.insert(_pendingRcsBatch.end(), dwords, dwords + count);
+    }
+}
+
 - (void)commit {
     _status = MTLCommandBufferStatusCommitted;
     _status = MTLCommandBufferStatusScheduled;
@@ -754,6 +793,21 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         h(self);
     }
     [_scheduledHandlers removeAllObjects];
+
+    if ([_device isKindOfClass:[IntelXeMTLDevice class]]) {
+        IntelXeMTLDevice *xeDev = (IntelXeMTLDevice *)_device;
+        if (!_pendingHwBlits.empty()) {
+            [xeDev submitHardwareBlitRects:_pendingHwBlits.data()
+                                     count:(uint32_t)_pendingHwBlits.size()];
+            _pendingHwBlits.clear();
+        }
+        if (!_pendingRcsBatch.empty()) {
+            [xeDev submitHardwareRcsBatch:_pendingRcsBatch.data()
+                                    count:(uint32_t)_pendingRcsBatch.size()];
+            _pendingRcsBatch.clear();
+        }
+    }
+
     _status = MTLCommandBufferStatusCompleted;
     for (MTLCommandBufferHandler h in _completedHandlers) {
         h(self);
@@ -765,7 +819,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)waitUntilCompleted {}
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
-    return [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device descriptor:descriptor];
+    IntelXeMTLRenderCommandEncoder *enc = [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device descriptor:descriptor];
+    if (descriptor && descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
+        MTLClearColor c = descriptor.colorAttachments[0].clearColor;
+        uint8_t r = (uint8_t)(fmin(fmax(c.red, 0.0), 1.0) * 255.0);
+        uint8_t g = (uint8_t)(fmin(fmax(c.green, 0.0), 1.0) * 255.0);
+        uint8_t b = (uint8_t)(fmin(fmax(c.blue, 0.0), 1.0) * 255.0);
+        XeBlitRectWire rect {0U, 0U, 16U, 16U, ((uint32_t)r << 16) | ((uint32_t)g << 8) | b};
+        [self appendHardwareBlitRect:rect];
+    }
+    return enc;
 }
 
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
@@ -854,9 +917,6 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 // IntelXeMTLDevice (NSPrincipalClass for IntelXeMTLDriver.bundle)
 // ============================================================================
 
-@interface IntelXeMTLDevice : MTLIOAccelDevice <MTLDevice>
-@end
-
 @implementation IntelXeMTLDevice
 
 + (void)load {
@@ -869,10 +929,69 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithAcceleratorPort:(io_service_t)acceleratorPort {
     self = [super initWithAcceleratorPort:acceleratorPort];
     if (self) {
-        os_log(OS_LOG_DEFAULT, "[IntelXeMTL] IntelXeMTLDevice initialized (port=0x%x, regID=0x%llx)",
-               acceleratorPort, (unsigned long long)[self registryID]);
+        _xeUserClient = IO_OBJECT_NULL;
+        _hwSubmittedBatches = 0;
+        io_service_t pciSvc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IntelXePCI"));
+        if (pciSvc != IO_OBJECT_NULL) {
+            kern_return_t kr = IOServiceOpen(pciSvc, mach_task_self(), 0, &_xeUserClient);
+            IOObjectRelease(pciSvc);
+            if (kr != KERN_SUCCESS) {
+                _xeUserClient = IO_OBJECT_NULL;
+            }
+        }
+        os_log(OS_LOG_DEFAULT, "[IntelXeMTL] IntelXeMTLDevice initialized (port=0x%x, regID=0x%llx, hwUC=0x%x)",
+               acceleratorPort, (unsigned long long)[self registryID], _xeUserClient);
     }
     return self;
+}
+
+- (void)dealloc {
+    if (_xeUserClient != IO_OBJECT_NULL) {
+        IOServiceClose(_xeUserClient);
+        _xeUserClient = IO_OBJECT_NULL;
+    }
+}
+
+- (BOOL)submitHardwareBlitRects:(const XeBlitRectWire *)rects count:(uint32_t)count {
+    if (_xeUserClient == IO_OBJECT_NULL || !rects || count == 0) {
+        return NO;
+    }
+    kern_return_t kr = IOConnectCallStructMethod(
+        _xeUserClient, kXeSelectorSubmitBlitBatch,
+        rects, count * sizeof(XeBlitRectWire),
+        nullptr, nullptr);
+    if (kr == KERN_SUCCESS) {
+        _hwSubmittedBatches++;
+        return YES;
+    }
+    return NO;
+}
+
+- (BOOL)submitHardwareRcsBatch:(const uint32_t *)dwords count:(uint32_t)count {
+    if (_xeUserClient == IO_OBJECT_NULL || !dwords || count == 0) {
+        return NO;
+    }
+    kern_return_t kr = IOConnectCallStructMethod(
+        _xeUserClient, kXeSelectorSubmitRcsBatch,
+        dwords, count * sizeof(uint32_t),
+        nullptr, nullptr);
+    if (kr == KERN_SUCCESS) {
+        _hwSubmittedBatches++;
+        return YES;
+    }
+    return NO;
+}
+
+- (uint64_t)hardwareCompletedSubmits {
+    if (_xeUserClient == IO_OBJECT_NULL) {
+        return 0;
+    }
+    uint64_t out[5] = {};
+    uint32_t outCnt = 5;
+    if (IOConnectCallScalarMethod(_xeUserClient, kXeSelectorGetInfo, nullptr, 0, out, &outCnt) == KERN_SUCCESS) {
+        return out[4];
+    }
+    return 0;
 }
 
 - (NSString *)name {

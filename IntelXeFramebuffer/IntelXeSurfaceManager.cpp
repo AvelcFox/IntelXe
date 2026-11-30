@@ -257,7 +257,15 @@ bool IntelXeSurfaceManager::createSurface(const SurfaceCreateParams &params, uin
     uint32_t memId = 0;
     if (!fMemMgr->allocate(layout.surfaceSizeBytes, layout.surfaceAlign,
                            MemoryUsage::Framebuffer, memFlags, memId)) {
-        return false;
+        // Large 1080p/4K surfaces (~8MB+) cannot always be satisfied from a single
+        // contiguous physical run on live macOS; IntelXeGopScanout maps individual
+        // 4KB pages via getPagePhysAddr(), so scatter-gather fallback is safe here.
+        if (!fMemMgr->allocate(layout.surfaceSizeBytes, layout.surfaceAlign,
+                               MemoryUsage::Framebuffer,
+                               memFlags & ~static_cast<uint32_t>(MemFlags::Contiguous),
+                               memId)) {
+            return false;
+        }
     }
 
     const GpuMemoryObject *memObj = fMemMgr->getObject(memId);
