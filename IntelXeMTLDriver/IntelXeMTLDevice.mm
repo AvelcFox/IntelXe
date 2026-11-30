@@ -697,7 +697,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setScissorRect:(MTLScissorRect)rect {
     _scissor = rect;
     _hasScissor = YES;
-    if (_commandFailure) _commandFailure();
+    const BOOL fullTarget = _colorTarget && rect.x == 0U && rect.y == 0U &&
+        rect.width == _colorTarget.width && rect.height == _colorTarget.height;
+    if (!fullTarget && _commandFailure) _commandFailure();
 }
 - (void)setCullMode:(MTLCullMode)cullMode {
     if (cullMode != MTLCullModeNone && _commandFailure) _commandFailure();
@@ -709,7 +711,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (depthStencilState && _commandFailure) _commandFailure();
 }
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    if (index != 0U || !buffer || offset >= buffer.length ||
+    if (!buffer && index == 0U) {
+        _vertexBuffer = nil;
+        _vertexBufferOffset = 0U;
+        return;
+    }
+    if (index != 0U || offset >= buffer.length ||
         ![buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
         _vertexBuffer = nil;
         _vertexBufferOffset = 0U;
@@ -904,6 +911,59 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)indexBuffer; (void)indexBufferOffset;
     // Indexed draws require an index-buffer binding and VF index state. Never
     // reinterpret indexCount as a non-indexed vertexCount.
+    if (_commandFailure) _commandFailure();
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+                instanceCount:(NSUInteger)instanceCount {
+    (void)instanceCount;
+    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
+                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset];
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+                instanceCount:(NSUInteger)instanceCount
+                   baseVertex:(NSInteger)baseVertex
+                 baseInstance:(NSUInteger)baseInstance {
+    (void)instanceCount; (void)baseVertex; (void)baseInstance;
+    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
+                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset];
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+               indirectBuffer:(id<MTLBuffer>)indirectBuffer
+         indirectBufferOffset:(NSUInteger)indirectBufferOffset {
+    (void)primitiveType; (void)indexCount; (void)indexType; (void)indexBuffer;
+    (void)indexBufferOffset; (void)indirectBuffer; (void)indirectBufferOffset;
+    if (_commandFailure) _commandFailure();
+}
+
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
+           vertexStart:(NSUInteger)vertexStart
+           vertexCount:(NSUInteger)vertexCount
+         instanceCount:(NSUInteger)instanceCount
+          baseInstance:(NSUInteger)baseInstance {
+    (void)baseInstance;
+    [self drawPrimitives:primitiveType vertexStart:vertexStart
+              vertexCount:vertexCount instanceCount:instanceCount];
+}
+
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
+        indirectBuffer:(id<MTLBuffer>)indirectBuffer
+  indirectBufferOffset:(NSUInteger)indirectBufferOffset {
+    (void)primitiveType; (void)indirectBuffer; (void)indirectBufferOffset;
     if (_commandFailure) _commandFailure();
 }
 
