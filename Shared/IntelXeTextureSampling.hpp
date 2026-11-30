@@ -72,6 +72,25 @@ inline uint32_t fetchTexel(const uint8_t *base, size_t pitch,
            (static_cast<uint32_t>(pixel[3]) << 24U);
 }
 
+inline uint32_t sourceOverStraightAlpha(uint32_t source, uint32_t destination) {
+    const uint32_t sourceAlpha = (source >> 24U) & 0xFFU;
+    const uint32_t destinationAlpha = (destination >> 24U) & 0xFFU;
+    const uint32_t inverseSourceAlpha = 255U - sourceAlpha;
+    const uint32_t outputAlpha = sourceAlpha +
+        ((destinationAlpha * inverseSourceAlpha + 127U) / 255U);
+    uint32_t output = outputAlpha << 24U;
+    for (uint32_t shift = 0U; shift < 24U; shift += 8U) {
+        const uint32_t sourceChannel = (source >> shift) & 0xFFU;
+        const uint32_t destinationChannel = (destination >> shift) & 0xFFU;
+        const uint32_t premultiplied = sourceChannel * sourceAlpha +
+            ((destinationChannel * destinationAlpha * inverseSourceAlpha + 127U) / 255U);
+        const uint32_t channel = outputAlpha > 0U
+            ? (premultiplied + (outputAlpha / 2U)) / outputAlpha : 0U;
+        output |= (channel & 0xFFU) << shift;
+    }
+    return output;
+}
+
 inline uint32_t sample(const uint8_t *base, size_t pitch,
                        size_t width, size_t height, double u, double v,
                        Filter filter, AddressMode sMode, AddressMode tMode) {
