@@ -2124,7 +2124,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     lib.device = self;
     lib.label = @"IntelXeDefaultLibrary";
     lib.supportsBuiltinShaders = YES;
-    lib.parsedFunctionNames = @[@"vertex_main", @"fragment_main"];
+    lib.parsedFunctionNames = @[@"vertex_main", @"fragment_main",
+                                @"textured_quad_fragment", @"alpha_composite_fragment"];
     return lib;
 }
 
