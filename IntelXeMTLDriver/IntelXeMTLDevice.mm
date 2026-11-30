@@ -1032,6 +1032,36 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setDepthClipMode:(MTLDepthClipMode)depthClipMode {
     if (depthClipMode != MTLDepthClipModeClip) [self markUnsupported];
 }
+
+- (void)setColorStoreAction:(MTLStoreAction)storeAction atIndex:(NSUInteger)colorAttachmentIndex {
+    if (colorAttachmentIndex != 0U || storeAction != MTLStoreActionStore) [self markUnsupported];
+}
+
+- (void)setDepthStoreAction:(MTLStoreAction)storeAction {
+    if (storeAction != MTLStoreActionDontCare) [self markUnsupported];
+}
+
+- (void)setStencilStoreAction:(MTLStoreAction)storeAction {
+    if (storeAction != MTLStoreActionDontCare) [self markUnsupported];
+}
+
+- (void)setColorStoreActionOptions:(MTLStoreActionOptions)storeActionOptions
+                           atIndex:(NSUInteger)colorAttachmentIndex {
+    if (colorAttachmentIndex != 0U || storeActionOptions != 0U) [self markUnsupported];
+}
+
+- (void)setDepthStoreActionOptions:(MTLStoreActionOptions)storeActionOptions {
+    if (storeActionOptions != 0U) [self markUnsupported];
+}
+
+- (void)setStencilStoreActionOptions:(MTLStoreActionOptions)storeActionOptions {
+    if (storeActionOptions != 0U) [self markUnsupported];
+}
+
+- (void)setVertexAmplificationCount:(NSUInteger)count
+                       viewMappings:(const MTLVertexAmplificationViewMapping *)viewMappings {
+    if (count != 1U || viewMappings) [self markUnsupported];
+}
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     (void)offset; (void)index;
     if (buffer) [self markUnsupported];
@@ -1063,8 +1093,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (range.length == 1U && samplers[0]) [self markUnsupported];
 }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    (void)length; (void)index;
-    if (bytes) [self markUnsupported];
+    (void)bytes; (void)index;
+    if (length > 0U) [self markUnsupported];
 }
 - (void)setFragmentTextures:(const id<MTLTexture>[])textures withRange:(NSRange)range {
     if (!textures || range.location != 0U || range.length != 1U) {
