@@ -941,7 +941,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)compositeTexture:(IntelXeMTLTexture *)src
                   intoTarget:(IntelXeMTLTexture *)dst
                       sampler:(IntelXeMTLSamplerState *)sampler
-                     viewport:(MTLViewport)viewport {
+                     viewport:(MTLViewport)viewport
+               alphaComposite:(BOOL)alphaComposite {
 
     if (!src || !dst || src == dst) return;
     NSUInteger dstBpr = 0, dstBpp = 0, srcBpr = 0, srcBpp = 0;
@@ -989,17 +990,25 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                         linear ? IntelXe::TextureSampling::Filter::Linear
                                : IntelXe::TextureSampling::Filter::Nearest,
                         sMode, tMode);
-                    uint32_t sa = (sp >> 24) & 0xFFU;
-                    if (sa == 255U) {
+                    if (!alphaComposite) {
                         drow[x] = sp;
-                    } else if (sa > 0U) {
-                        uint32_t dp = drow[x];
-                        uint32_t inv = 255U - sa;
-                        uint32_t r = (((sp >> 16) & 0xFFU) * sa + ((dp >> 16) & 0xFFU) * inv) / 255U;
-                        uint32_t g = (((sp >> 8) & 0xFFU) * sa + ((dp >> 8) & 0xFFU) * inv) / 255U;
-                        uint32_t b = ((sp & 0xFFU) * sa + (dp & 0xFFU) * inv) / 255U;
-                        drow[x] = (0xFFU << 24) | (r << 16) | (g << 8) | b;
+                        continue;
                     }
+                    const uint32_t dp = drow[x];
+                    const uint32_t sa = (sp >> 24) & 0xFFU;
+                    const uint32_t da = (dp >> 24) & 0xFFU;
+                    const uint32_t inv = 255U - sa;
+                    const uint32_t outA = sa + ((da * inv + 127U) / 255U);
+                    uint32_t outPixel = outA << 24U;
+                    for (uint32_t shift = 0U; shift < 24U; shift += 8U) {
+                        const uint32_t sc = (sp >> shift) & 0xFFU;
+                        const uint32_t dc = (dp >> shift) & 0xFFU;
+                        const uint32_t premul = sc * sa + ((dc * da * inv + 127U) / 255U);
+                        const uint32_t channel = outA > 0U
+                            ? (premul + (outA / 2U)) / outA : 0U;
+                        outPixel |= (channel & 0xFFU) << shift;
+                    }
+                    drow[x] = outPixel;
                 }
             }
         }
@@ -1057,18 +1066,37 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return;
     }
 
-    _batch.emitDrawPrimitive(static_cast<uint32_t>(vertexCount),
-                             static_cast<uint32_t>(instanceCount),
-                             static_cast<uint32_t>(vertexStart), gen12Topo);
-    if (_fragTextures[0] && _colorTarget && _postSubmit) {
+    const auto shaderKind = _pipeline.fragmentShader.kind;
+    const BOOL texturedPath =
+        shaderKind == IntelXe::Gen12::BuiltinShaderKind::TexturedQuadPS ||
+        shaderKind == IntelXe::Gen12::BuiltinShaderKind::AlphaCompositePS;
+    if (texturedPath) {
+        // This prototype's texture path is a CPU fallback executed only after
+        // the RCS fence. Do not emit the current placeholder PS kernel: it
+        // writes a solid diagnostic color and would destroy the destination.
+        if (!_fragTextures[0] || !_colorTarget || _fragTextures[0] == _colorTarget ||
+            _vertexBuffer || primitiveType != MTLPrimitiveTypeTriangle ||
+            vertexStart != 0U || vertexCount != 3U || instanceCount != 1U ||
+            !_postSubmit) {
+            [self markUnsupported];
+            return;
+        }
         IntelXeMTLTexture *source = _fragTextures[0];
         IntelXeMTLTexture *target = _colorTarget;
         IntelXeMTLSamplerState *sampler = _fragSamplers[0];
         const MTLViewport viewport = _viewport;
+        const BOOL alphaComposite =
+            shaderKind == IntelXe::Gen12::BuiltinShaderKind::AlphaCompositePS;
         _postSubmit(^{
-            [self compositeTexture:source intoTarget:target sampler:sampler viewport:viewport];
+            [self compositeTexture:source intoTarget:target sampler:sampler
+                           viewport:viewport alphaComposite:alphaComposite];
         });
+        return;
     }
+
+    _batch.emitDrawPrimitive(static_cast<uint32_t>(vertexCount),
+                             static_cast<uint32_t>(instanceCount),
+                             static_cast<uint32_t>(vertexStart), gen12Topo);
 }
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
