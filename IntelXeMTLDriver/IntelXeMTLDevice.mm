@@ -275,15 +275,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (self) {
         if (!desc || desc.storageMode != MTLStorageModeShared ||
             desc.textureType != MTLTextureType2D || desc.mipmapLevelCount != 1U ||
-            desc.sampleCount != 1U || desc.width == 0U || desc.height == 0U ||
-            desc.width > (SIZE_MAX / bytesPerPixelForFormat(desc.pixelFormat))) {
+            desc.sampleCount != 1U || desc.width == 0U || desc.height == 0U) {
             return nil;
         }
+        const NSUInteger pixelBytes = bytesPerPixelForFormat(desc.pixelFormat);
+        if (pixelBytes == 0U || desc.width > (SIZE_MAX / pixelBytes)) return nil;
         _device = device;
         _desc = [desc copy];
         _iosurfacePlane = plane;
-        _bytesPerPixel = bytesPerPixelForFormat(desc.pixelFormat);
-        if (_bytesPerPixel == 0U) return nil;
+        _bytesPerPixel = pixelBytes;
         if (surface) {
             const size_t planeCount = IOSurfaceGetPlaneCount(surface);
             if ((planeCount > 0U && plane >= planeCount) ||
