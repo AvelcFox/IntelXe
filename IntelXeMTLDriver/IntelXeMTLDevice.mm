@@ -1800,23 +1800,22 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
     [self registerRenderEncoder];
+    __weak IntelXeMTLCommandBuffer *weakSelf = self;
     IntelXeMTLRenderCommandEncoder *enc =
         [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device
                                                    descriptor:descriptor
                                                   batchSubmit:^(const uint32_t *dwords, size_t count) {
-            [self appendRcsBatchDwords:dwords count:count];
+            [weakSelf appendRcsBatchDwords:dwords count:count];
         }
                                                 resourceRetain:^(id<MTLResource> resource) {
             if (resource) {
-                [_retainedResources addObject:resource];
+                [weakSelf->_retainedResources addObject:resource];
             }
         }
                                                     postSubmit:^(dispatch_block_t operation) {
-            __weak IntelXeMTLCommandBuffer *weakSelf = self;
             [weakSelf appendPostSubmitOperation:operation];
         }
                                                  gpuDrawRecorded:^{
-            __weak IntelXeMTLCommandBuffer *weakSelf = self;
             [weakSelf markGpuRenderDraw];
         }
                                                 commandFailure:^{
