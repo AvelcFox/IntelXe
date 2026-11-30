@@ -79,11 +79,23 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
         return writesOk && flushOk;
     };
 
-    // Refuse to overwrite any existing GGTT entry. The caller must choose a
-    // region reserved for this context; read failures are never treated as free.
+    // Refuse to overwrite valid live GGTT mappings, while allowing uninitialized
+    // upper-aperture UEFI GSM DRAM entries (!valid or reserved bits set).
+    auto isSafeToClaimPte = [](uint64_t pte, uint32_t entry) {
+        if (pte == 0ULL) {
+            return true;
+        }
+        const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);
+        if (!dec.valid) {
+            return true;
+        }
+        return (entry >= 0x8000U) && dec.hasReservedSet;
+    };
+
     for (uint32_t i = 0; i < kContextPages; ++i) {
         uint64_t existingPte = 0;
-        if (!ggttBackend->readPte(ggttBaseEntry + i, existingPte) || existingPte != 0ULL) {
+        if (!ggttBackend->readPte(ggttBaseEntry + i, existingPte) ||
+            !isSafeToClaimPte(existingPte, ggttBaseEntry + i)) {
             memMgr->release(memId);
             fPpgtt.shutdown();
             return false;
@@ -113,11 +125,21 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
     bool backMapped = false;
     if ((backEntry + fbPageCount) <= 0x10000U) {
         bool backRangeFree = true;
+        uint32_t validRun = 0;
         for (uint32_t i = 0; i < fbPageCount; ++i) {
             uint64_t existingPte = 0;
-            if (!ggttBackend->readPte(backEntry + i, existingPte) || existingPte != 0ULL) {
+            if (!ggttBackend->readPte(backEntry + i, existingPte)) {
                 backRangeFree = false;
                 break;
+            }
+            if (isSafeToClaimPte(existingPte, backEntry + i)) {
+                validRun = 0;
+            } else {
+                ++validRun;
+                if (validRun > 4U) {
+                    backRangeFree = false;
+                    break;
+                }
             }
         }
 
