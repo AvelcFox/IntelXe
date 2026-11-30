@@ -227,8 +227,12 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
         if (pd[pdIdx] != 0ULL) {
             return false;
         }
-        if (fPdToPtSlot[pdIdx] < 0) {
+        const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (rememberedSlot < 0) {
             ++newPtsRequired;
+        } else if (static_cast<uint32_t>(rememberedSlot) >= fNextPtIdx ||
+                   static_cast<uint32_t>(rememberedSlot) >= kMaxPtPages) {
+            return false;
         }
     }
     if (newPtsRequired > (kMaxPtPages - fNextPtIdx)) {
