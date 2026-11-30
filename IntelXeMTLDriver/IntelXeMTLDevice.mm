@@ -500,6 +500,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, assign) MTLSamplerMinMagFilter magFilter;
 @property (nonatomic, assign) MTLSamplerAddressMode sAddressMode;
 @property (nonatomic, assign) MTLSamplerAddressMode tAddressMode;
+@property (nonatomic, assign) BOOL supported;
 @end
 @implementation IntelXeMTLSamplerState
 @end
@@ -788,7 +789,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     _fragTextures[index] = [texture isKindOfClass:[IntelXeMTLTexture class]]
         ? (IntelXeMTLTexture *)texture : nil;
-    if (texture && !_fragTextures[index]) {
+    if (texture && (!_fragTextures[index] ||
+        _fragTextures[index].textureType != MTLTextureType2D ||
+        _fragTextures[index].mipmapLevelCount != 1U ||
+        _fragTextures[index].sampleCount != 1U ||
+        _fragTextures[index].pixelFormat != MTLPixelFormatBGRA8Unorm)) {
         if (_commandFailure) _commandFailure();
         return;
     }
@@ -803,7 +808,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     _fragSamplers[index] = [sampler isKindOfClass:[IntelXeMTLSamplerState class]]
         ? (IntelXeMTLSamplerState *)sampler : nil;
-    if (sampler && !_fragSamplers[index] && _commandFailure) _commandFailure();
+    if (sampler && (!_fragSamplers[index] || !_fragSamplers[index].supported) &&
+        _commandFailure) _commandFailure();
 }
 
 - (void)compositeBoundTextureIntoTarget {
@@ -1817,6 +1823,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     s.magFilter = descriptor.magFilter;
     s.sAddressMode = descriptor.sAddressMode;
     s.tAddressMode = descriptor.tAddressMode;
+    s.supported = descriptor.mipFilter == MTLSamplerMipFilterNotMipmapped &&
+        descriptor.normalizedCoordinates &&
+        descriptor.compareFunction == MTLCompareFunctionNever &&
+        descriptor.maxAnisotropy <= 1U &&
+        descriptor.sAddressMode != MTLSamplerAddressModeClampToBorderColor &&
+        descriptor.tAddressMode != MTLSamplerAddressModeClampToBorderColor;
     return s;
 }
 
