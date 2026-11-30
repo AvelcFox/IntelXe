@@ -478,7 +478,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)replaceRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level withBytes:(const void *)pixelBytes bytesPerRow:(NSUInteger)bytesPerRow {
-    if (level != 0U || !pixelBytes ||
+    if (level != 0U || !pixelBytes || region.origin.z != 0U || region.size.depth != 1U ||
         region.origin.x > _desc.width || region.origin.y > _desc.height ||
         region.size.width > (_desc.width - region.origin.x) ||
         region.size.height > (_desc.height - region.origin.y) ||
@@ -508,7 +508,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)getBytes:(void *)pixelBytes bytesPerRow:(NSUInteger)bytesPerRow fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level {
-    if (level != 0U || !pixelBytes ||
+    if (level != 0U || !pixelBytes || region.origin.z != 0U || region.size.depth != 1U ||
         region.origin.x > _desc.width || region.origin.y > _desc.height ||
         region.size.width > (_desc.width - region.origin.x) ||
         region.size.height > (_desc.height - region.origin.y) ||
@@ -1418,7 +1418,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     IntelXeMTLTexture *src = (IntelXeMTLTexture *)sourceTexture;
     IntelXeMTLTexture *dst = (IntelXeMTLTexture *)destinationTexture;
-    if (sourceOrigin.x > src.width || sourceOrigin.y > src.height ||
+    if (sourceOrigin.z != 0U || destinationOrigin.z != 0U || sourceSize.depth != 1U ||
+        sourceOrigin.x > src.width || sourceOrigin.y > src.height ||
         sourceSize.width > (src.width - sourceOrigin.x) ||
         sourceSize.height > (src.height - sourceOrigin.y) ||
         destinationOrigin.x > dst.width || destinationOrigin.y > dst.height ||
