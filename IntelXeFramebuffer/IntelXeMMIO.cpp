@@ -209,7 +209,7 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
     }
 }
 
-bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
+bool IntelXeMMIO::isAllowedHardwareWriteReg(uint32_t offset) {
     switch (offset) {
         case Regs::kGen12GlobalMocs0:
         case Regs::kGen12GlobalMocs1:
@@ -316,7 +316,7 @@ bool IntelXeMMIO::write32(uint32_t offset, uint32_t value) {
         return false;
     }
     if (!isAllowedHardwareScanoutReg(offset)) {
-        XE_MMIO_LOG("write32(0x%06x) rejected: outside Stage E scanout allowlist", offset);
+        XE_MMIO_LOG("write32(0x%06x) rejected: outside hardware write allowlist", offset);
         return false;
     }
 
