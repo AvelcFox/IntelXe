@@ -110,6 +110,102 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             return false;
         }
 
+        // Keep the first hardware renderer deliberately narrow: one known
+        // Tiger Lake shader pair, fixed raster state, and one 3-vertex triangle.
+        // This avoids allowing user batches to point EU execution at arbitrary
+        // PPGTT memory or configure untested thread/URB state.
+        switch (header) {
+            case kRcs3DStateVfTopology:
+                if (dwords[offset + 1U] != 4U) return false; // TRIANGLE_LIST only
+                break;
+            case kRcs3DStateVertexBuffers: {
+                const uint64_t address = static_cast<uint64_t>(dwords[offset + 2U]) |
+                                         (static_cast<uint64_t>(dwords[offset + 3U]) << 32U);
+                if (dwords[offset + 1U] == 0U || dwords[offset + 1U] > 0x0FFFU ||
+                    address == 0ULL || (address & 0x3FULL) != 0ULL ||
+                    address >= 0x40000000ULL || dwords[offset + 4U] == 0U ||
+                    dwords[offset + 4U] > 0x01000000U) {
+                    return false;
+                }
+                break;
+            }
+            case kRcs3DStateVertexElements:
+                if (dwords[offset + 1U] != 0x04000000U ||
+                    dwords[offset + 2U] != 0x11110000U) return false;
+                break;
+            case kRcs3DStateVs:
+                if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0U ||
+                    dwords[offset + 3U] != 0U || dwords[offset + 4U] != 0U ||
+                    dwords[offset + 5U] != 0U || dwords[offset + 6U] != 0x00100800U ||
+                    dwords[offset + 7U] != 0x7E000001U || dwords[offset + 8U] != 0U) {
+                    return false;
+                }
+                break;
+            case kRcs3DStateClip:
+                if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0x80000000U ||
+                    dwords[offset + 3U] != 0U) return false;
+                break;
+            case kRcs3DStateSf:
+                if (dwords[offset + 1U] != 2U || dwords[offset + 2U] != 0U ||
+                    dwords[offset + 3U] != 0U) return false;
+                break;
+            case kRcs3DStateWm:
+                if (dwords[offset + 1U] != 0U) return false;
+                break;
+            case kRcs3DStateSbe:
+                if (dwords[offset + 1U] != 0x00400810U ||
+                    dwords[offset + 2U] != 0U || dwords[offset + 3U] != 0U ||
+                    dwords[offset + 4U] != 0U || dwords[offset + 5U] != 0U) return false;
+                break;
+            case kRcs3DStatePs:
+                if ((dwords[offset + 1U] != 0x00000100U &&
+                     dwords[offset + 1U] != 0x00000200U) ||
+                    dwords[offset + 2U] != 0U || dwords[offset + 3U] != 0U ||
+                    dwords[offset + 4U] != 0U || dwords[offset + 5U] != 0U ||
+                    dwords[offset + 6U] != 0x1F800002U ||
+                    dwords[offset + 7U] != 0U || dwords[offset + 8U] != 0U ||
+                    dwords[offset + 9U] != 0U || dwords[offset + 10U] != 0U ||
+                    dwords[offset + 11U] != 0U) return false;
+                break;
+            case kRcs3DStatePsExtra:
+                if (dwords[offset + 1U] != 0x80000000U) return false;
+                break;
+            case kRcs3DStateViewport:
+                if (dwords[offset + 1U] != 0U) return false;
+                break;
+            case kRcs3DStateBlendPointers:
+                if (dwords[offset + 1U] != 0x41U) return false;
+                break;
+            case kRcs3DStateBindingTablePs:
+                if (dwords[offset + 1U] != 0U) return false;
+                break;
+            case kRcs3DStateUrbVs:
+                if (dwords[offset + 1U] != 0x04010040U) return false;
+                break;
+            case kRcs3DStateUrbHs:
+            case kRcs3DStateUrbDs:
+            case kRcs3DStateUrbGs:
+                if (dwords[offset + 1U] != 0x08000000U) return false;
+                break;
+            case kRcs3DStateDepthBuffer:
+                if (dwords[offset + 1U] != 0xE0000000U ||
+                    dwords[offset + 2U] != 0U || dwords[offset + 3U] != 0U ||
+                    dwords[offset + 4U] != 0U || dwords[offset + 5U] != 0U ||
+                    dwords[offset + 6U] != 0U || dwords[offset + 7U] != 0U) return false;
+                break;
+            case kRcs3DStateRaster:
+                if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0U ||
+                    dwords[offset + 3U] != 0U || dwords[offset + 4U] != 0U) return false;
+                break;
+            case kRcs3DPrimitive:
+                if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 3U ||
+                    dwords[offset + 3U] != 0U || dwords[offset + 4U] != 1U ||
+                    dwords[offset + 5U] != 0U || dwords[offset + 6U] != 0U) return false;
+                break;
+            default:
+                break;
+        }
+
         offset += packetDwords;
     }
     return offset == dwordCount;
