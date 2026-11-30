@@ -32,7 +32,8 @@ MetalLibrarySummary inspectMetalBinary(const void *data, size_t length) {
         if (length >= 48U) {
             const uint64_t fnOff = readLe64(b + 24);
             const uint64_t fnSize = readLe64(b + 32);
-            if (fnOff < length && fnSize > 4U && fnOff + fnSize <= length) {
+            if (fnOff < length && fnSize > 4U &&
+                fnSize <= static_cast<uint64_t>(length) - fnOff) {
                 const uint8_t *cur = b + fnOff;
                 const uint8_t *end = cur + fnSize;
                 // Scan for "NAME" tag records inside the MTLB function list
