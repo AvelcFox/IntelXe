@@ -32,9 +32,13 @@ bool IntelXeUserClient::start(IOService *provider) {
 
 void IntelXeUserClient::releaseAllMappedSurfaces() {
     for (uint32_t i = 0; i < kMaxClientSurfaces; ++i) {
+        // Keep the memory descriptor prepared if the GPU mapping cannot be
+        // removed. Releasing it while stale PPGTT translations may still exist
+        // would allow the task to reuse pages that the GPU could still access.
         if (fMappedSurfaces[i].kernelSlot != 0) {
-            if (fProvider) {
-                (void)fProvider->unmapUserSurface(fMappedSurfaces[i].kernelSlot);
+            if (!fProvider ||
+                !fProvider->unmapUserSurface(fMappedSurfaces[i].kernelSlot)) {
+                continue;
             }
             fMappedSurfaces[i].kernelSlot = 0;
         }
@@ -278,7 +282,11 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
                 return kIOReturnNotFound;
             }
             if (fMappedSurfaces[idx].kernelSlot != 0) {
-                (void)fProvider->unmapUserSurface(fMappedSurfaces[idx].kernelSlot);
+                if (!fProvider->unmapUserSurface(fMappedSurfaces[idx].kernelSlot)) {
+                    // Preserve the prepared descriptor and handle so the caller
+                    // can retry; never unpin pages while the GPU mapping may remain.
+                    return kIOReturnError;
+                }
                 fMappedSurfaces[idx].kernelSlot = 0;
             }
             if (fMappedSurfaces[idx].desc) {
