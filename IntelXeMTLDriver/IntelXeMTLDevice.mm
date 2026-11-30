@@ -671,7 +671,19 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _resourceRetain(buffer);
     }
 }
-- (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
+- (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
+    if (!bytes || length == 0U || length > (4U * 1024U * 1024U) || index != 0U) {
+        _vertexBuffer = nil;
+        _vertexBufferOffset = 0U;
+        return;
+    }
+    IntelXeMTLBuffer *transient =
+        [[IntelXeMTLBuffer alloc] initWithDevice:_device
+                                           bytes:bytes
+                                          length:length
+                                         options:MTLResourceStorageModeShared];
+    [self setVertexBuffer:transient offset:0U atIndex:index];
+}
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
