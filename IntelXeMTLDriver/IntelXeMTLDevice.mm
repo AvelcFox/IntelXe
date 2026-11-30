@@ -1140,7 +1140,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     BOOL submitOk = !_commandEncodingFailed;
     NSInteger errorCode = _commandEncodingFailed ? 1 : 0;
     NSString *errorText = _commandEncodingFailed
-        ? @"Command buffer exceeded the supported command or resource limit."
+        ? @"Command buffer contains an unsupported or invalid render command."
         : nil;
 
     if (submitOk && ![_device isKindOfClass:[IntelXeMTLDevice class]]) {
