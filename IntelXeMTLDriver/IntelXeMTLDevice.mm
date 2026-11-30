@@ -1805,7 +1805,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     BOOL submitOk = !_commandEncodingFailed;
     NSInteger errorCode = _commandEncodingFailed ? 1 : 0;
     NSString *errorText = _commandEncodingFailed
-        ? @"Command buffer contains an unsupported or invalid render command."
+        ? @"Command buffer contains an unsupported or invalid command or resource operation."
         : nil;
 
     if (submitOk && ![_device isKindOfClass:[IntelXeMTLDevice class]]) {
