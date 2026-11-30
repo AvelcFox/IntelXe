@@ -2433,12 +2433,24 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     s.magFilter = descriptor.magFilter;
     s.sAddressMode = descriptor.sAddressMode;
     s.tAddressMode = descriptor.tAddressMode;
-    s.supported = descriptor.mipFilter == MTLSamplerMipFilterNotMipmapped &&
+    const auto supportedAddressMode = [](MTLSamplerAddressMode mode) {
+        return mode == MTLSamplerAddressModeClampToEdge ||
+               mode == MTLSamplerAddressModeClampToZero ||
+               mode == MTLSamplerAddressModeRepeat ||
+               mode == MTLSamplerAddressModeMirrorRepeat ||
+               mode == MTLSamplerAddressModeMirrorClampToEdge;
+    };
+    s.supported =
+        (descriptor.minFilter == MTLSamplerMinMagFilterNearest ||
+         descriptor.minFilter == MTLSamplerMinMagFilterLinear) &&
+        (descriptor.magFilter == MTLSamplerMinMagFilterNearest ||
+         descriptor.magFilter == MTLSamplerMinMagFilterLinear) &&
+        descriptor.mipFilter == MTLSamplerMipFilterNotMipmapped &&
         descriptor.normalizedCoordinates &&
         descriptor.compareFunction == MTLCompareFunctionNever &&
-        descriptor.maxAnisotropy <= 1U &&
-        descriptor.sAddressMode != MTLSamplerAddressModeClampToBorderColor &&
-        descriptor.tAddressMode != MTLSamplerAddressModeClampToBorderColor;
+        descriptor.maxAnisotropy == 1U &&
+        supportedAddressMode(descriptor.sAddressMode) &&
+        supportedAddressMode(descriptor.tAddressMode);
     return s;
 }
 
