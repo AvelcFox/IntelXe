@@ -144,6 +144,8 @@
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)desc iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
 - (void)clearWithColor:(MTLClearColor)color;
+- (uint8_t *)lockPixelBase:(BOOL)readOnly bytesPerRow:(NSUInteger *)outBpr bytesPerPixel:(NSUInteger *)outBpp;
+- (void)unlockPixelBase:(BOOL)readOnly;
 @end
 
 static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
@@ -207,6 +209,24 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_heapPixels) {
         free(_heapPixels);
         _heapPixels = nullptr;
+    }
+}
+
+- (uint8_t *)lockPixelBase:(BOOL)readOnly bytesPerRow:(NSUInteger *)outBpr bytesPerPixel:(NSUInteger *)outBpp {
+    if (outBpr) *outBpr = _bytesPerRow;
+    if (outBpp) *outBpp = _bytesPerPixel;
+    if (_iosurface) {
+        IOSurfaceLock(_iosurface, readOnly ? kIOSurfaceLockReadOnly : 0, nullptr);
+        uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
+        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        return base;
+    }
+    return (uint8_t *)_heapPixels;
+}
+
+- (void)unlockPixelBase:(BOOL)readOnly {
+    if (_iosurface) {
+        IOSurfaceUnlock(_iosurface, readOnly ? kIOSurfaceLockReadOnly : 0, nullptr);
     }
 }
 
@@ -435,6 +455,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     IntelXe::Gen12::Gen12BatchBuilder _batch;
     __strong IntelXeMTLRenderPipelineState *_pipeline;
     __strong MTLRenderPassDescriptor *_passDesc;
+    __strong IntelXeMTLTexture *_colorTarget;
+    __strong IntelXeMTLTexture *_fragTextures[8];
+    MTLViewport _viewport;
+    BOOL _hasViewport;
+    MTLScissorRect _scissor;
+    BOOL _hasScissor;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
@@ -455,11 +481,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             id<MTLTexture> tex = descriptor.colorAttachments[0].texture;
             w = (uint32_t)tex.width;
             h = (uint32_t)tex.height;
-            if (descriptor.colorAttachments[0].loadAction == MTLLoadActionClear &&
-                [tex isKindOfClass:[IntelXeMTLTexture class]]) {
-                [(IntelXeMTLTexture *)tex clearWithColor:descriptor.colorAttachments[0].clearColor];
+            if ([tex isKindOfClass:[IntelXeMTLTexture class]]) {
+                _colorTarget = (IntelXeMTLTexture *)tex;
+                if (descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
+                    [_colorTarget clearWithColor:descriptor.colorAttachments[0].clearColor];
+                }
             }
         }
+        _viewport = (MTLViewport){0.0, 0.0, (double)w, (double)h, 0.0, 1.0};
+        _hasViewport = YES;
         _batch.emitViewportAndRasterDefaults(w, h);
     }
     return self;
@@ -471,8 +501,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 }
 
-- (void)setViewport:(MTLViewport)viewport { (void)viewport; }
-- (void)setScissorRect:(MTLScissorRect)rect { (void)rect; }
+- (void)setViewport:(MTLViewport)viewport { _viewport = viewport; _hasViewport = YES; }
+- (void)setScissorRect:(MTLScissorRect)rect { _scissor = rect; _hasScissor = YES; }
 - (void)setCullMode:(MTLCullMode)cullMode { (void)cullMode; }
 - (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding { (void)frontFacingWinding; }
 - (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState { (void)depthStencilState; }
@@ -480,8 +510,55 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
-- (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index { (void)texture; (void)index; }
+- (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    if (index < 8) {
+        _fragTextures[index] = [texture isKindOfClass:[IntelXeMTLTexture class]] ? (IntelXeMTLTexture *)texture : nil;
+    }
+}
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { (void)sampler; (void)index; }
+
+- (void)compositeBoundTextureIntoTarget {
+    IntelXeMTLTexture *src = _fragTextures[0];
+    IntelXeMTLTexture *dst = _colorTarget;
+    if (!src || !dst || src == dst) return;
+    NSUInteger dstBpr = 0, dstBpp = 0, srcBpr = 0, srcBpp = 0;
+    uint8_t *dstBase = [dst lockPixelBase:NO bytesPerRow:&dstBpr bytesPerPixel:&dstBpp];
+    uint8_t *srcBase = [src lockPixelBase:YES bytesPerRow:&srcBpr bytesPerPixel:&srcBpp];
+    if (dstBase && srcBase && dstBpp == 4 && srcBpp == 4) {
+        NSUInteger dstW = dst.width, dstH = dst.height;
+        NSUInteger srcW = src.width, srcH = src.height;
+        NSUInteger vx = _hasViewport ? (NSUInteger)fmax(0.0, _viewport.originX) : 0;
+        NSUInteger vy = _hasViewport ? (NSUInteger)fmax(0.0, _viewport.originY) : 0;
+        NSUInteger vw = _hasViewport ? (NSUInteger)fmax(1.0, _viewport.width) : dstW;
+        NSUInteger vh = _hasViewport ? (NSUInteger)fmax(1.0, _viewport.height) : dstH;
+        if (vx < dstW && vy < dstH) {
+            if (vx + vw > dstW) vw = dstW - vx;
+            if (vy + vh > dstH) vh = dstH - vy;
+            for (NSUInteger y = 0; y < vh; ++y) {
+                NSUInteger sy = (y * srcH) / vh;
+                const uint32_t *srow = (const uint32_t *)(srcBase + sy * srcBpr);
+                uint32_t *drow = (uint32_t *)(dstBase + (vy + y) * dstBpr) + vx;
+                for (NSUInteger x = 0; x < vw; ++x) {
+                    NSUInteger sx = (x * srcW) / vw;
+                    uint32_t sp = srow[sx];
+                    uint32_t sa = (sp >> 24) & 0xFFU;
+                    if (sa == 255U) {
+                        drow[x] = sp;
+                    } else if (sa > 0U) {
+                        uint32_t dp = drow[x];
+                        uint32_t inv = 255U - sa;
+                        uint32_t r = (((sp >> 16) & 0xFFU) * sa + ((dp >> 16) & 0xFFU) * inv) / 255U;
+                        uint32_t g = (((sp >> 8) & 0xFFU) * sa + ((dp >> 8) & 0xFFU) * inv) / 255U;
+                        uint32_t b = ((sp & 0xFFU) * sa + (dp & 0xFFU) * inv) / 255U;
+                        drow[x] = (0xFFU << 24) | (r << 16) | (g << 8) | b;
+                    }
+                }
+            }
+        }
+    }
+    [src unlockPixelBase:YES];
+    [dst unlockPixelBase:NO];
+}
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
            vertexStart:(NSUInteger)vertexStart
@@ -497,6 +574,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     _batch.emitDrawPrimitive((uint32_t)vertexCount, (uint32_t)instanceCount,
                              (uint32_t)vertexStart, gen12Topo);
+    if (_fragTextures[0] && _colorTarget) {
+        [self compositeBoundTextureIntoTarget];
+    }
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset {
+    (void)indexType; (void)indexBuffer; (void)indexBufferOffset;
+    [self drawPrimitives:primitiveType vertexStart:0 vertexCount:indexCount instanceCount:1];
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
@@ -562,6 +651,39 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     memmove((uint8_t *)destinationBuffer.contents + destinationOffset,
             (const uint8_t *)sourceBuffer.contents + sourceOffset,
             size);
+}
+
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize
+              toTexture:(id<MTLTexture>)destinationTexture
+       destinationSlice:(NSUInteger)destinationSlice
+       destinationLevel:(NSUInteger)destinationLevel
+      destinationOrigin:(MTLOrigin)destinationOrigin {
+    (void)sourceSlice; (void)sourceLevel; (void)destinationSlice; (void)destinationLevel;
+    if (![sourceTexture isKindOfClass:[IntelXeMTLTexture class]] ||
+        ![destinationTexture isKindOfClass:[IntelXeMTLTexture class]]) {
+        return;
+    }
+    IntelXeMTLTexture *src = (IntelXeMTLTexture *)sourceTexture;
+    IntelXeMTLTexture *dst = (IntelXeMTLTexture *)destinationTexture;
+    NSUInteger sBpr = 0, sBpp = 0, dBpr = 0, dBpp = 0;
+    uint8_t *sBase = [src lockPixelBase:YES bytesPerRow:&sBpr bytesPerPixel:&sBpp];
+    uint8_t *dBase = (src == dst) ? sBase : [dst lockPixelBase:NO bytesPerRow:&dBpr bytesPerPixel:&dBpp];
+    if (src == dst) { dBpr = sBpr; dBpp = sBpp; }
+    if (sBase && dBase && sBpp == dBpp && sBpp > 0) {
+        NSUInteger rowBytes = sourceSize.width * sBpp;
+        for (NSUInteger y = 0; y < sourceSize.height; ++y) {
+            if (sourceOrigin.y + y >= src.height || destinationOrigin.y + y >= dst.height) break;
+            const uint8_t *sp = sBase + (sourceOrigin.y + y) * sBpr + sourceOrigin.x * sBpp;
+            uint8_t *dp = dBase + (destinationOrigin.y + y) * dBpr + destinationOrigin.x * dBpp;
+            memmove(dp, sp, rowBytes);
+        }
+    }
+    if (src != dst) [dst unlockPixelBase:NO];
+    [src unlockPixelBase:YES];
 }
 
 - (void)synchronizeResource:(id<MTLResource>)resource { (void)resource; }
