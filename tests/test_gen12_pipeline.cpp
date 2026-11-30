@@ -6,6 +6,7 @@
 #include "IntelXeMTLDriver/IntelXeGen12Pipeline.hpp"
 #include "IntelXeMTLDriver/IntelXeGen12Isa.hpp"
 #include "Shared/IntelXeRcsBatchValidation.hpp"
+#include "Shared/IntelXeTextureSampling.hpp"
 
 using namespace IntelXe;
 using namespace IntelXe::Gen12;
@@ -134,6 +135,35 @@ static void testRcsBatchTerminalMarkerHandling() {
     assert(!getRcsBatchRingDwordCount(0U, 4096U, ringDwords));
 }
 
+
+static void testTextureSampling() {
+    using namespace IntelXe::TextureSampling;
+    const uint32_t pixels[] = {0x11223344U, 0x55667788U};
+    const auto *bytes = reinterpret_cast<const uint8_t *>(pixels);
+    assert(sample(bytes, sizeof(pixels), 2U, 1U, 0.1, 0.5, Filter::Nearest,
+                  AddressMode::ClampToEdge, AddressMode::ClampToEdge) == pixels[0]);
+    assert(sample(bytes, sizeof(pixels), 2U, 1U, 0.75, 0.5, Filter::Nearest,
+                  AddressMode::ClampToEdge, AddressMode::ClampToEdge) == pixels[1]);
+    assert(sample(bytes, sizeof(pixels), 2U, 1U, -0.25, 0.5, Filter::Nearest,
+                  AddressMode::Repeat, AddressMode::ClampToEdge) == pixels[1]);
+    assert(sample(bytes, sizeof(pixels), 2U, 1U, -0.25, 0.5, Filter::Nearest,
+                  AddressMode::ClampToZero, AddressMode::ClampToEdge) == 0U);
+
+    const uint32_t ramp[] = {0x00000000U, 0xFFFFFFFFU};
+    const uint32_t midpoint = sample(reinterpret_cast<const uint8_t *>(ramp), sizeof(ramp),
+                                     2U, 1U, 0.5, 0.5, Filter::Linear,
+                                     AddressMode::ClampToEdge, AddressMode::ClampToEdge);
+    assert(midpoint == 0x80808080U);
+
+    size_t index = 99U;
+    assert(resolveTexelIndex(-1, 4U, AddressMode::MirrorRepeat, index) && index == 0U);
+    assert(resolveTexelIndex(4, 4U, AddressMode::MirrorRepeat, index) && index == 3U);
+    assert(resolveTexelIndex(-2, 4U, AddressMode::MirrorClampToEdge, index) && index == 1U);
+    assert(!resolveTexelIndex(-1, 4U, AddressMode::ClampToBorderColor, index));
+    assert(sample(bytes, 1U, 2U, 1U, 0.5, 0.5, Filter::Nearest,
+                  AddressMode::ClampToEdge, AddressMode::ClampToEdge) == 0U);
+}
+
 int main() {
     testPipeControlEncoding();
     testStateCommandLengths();
@@ -141,6 +171,7 @@ int main() {
     testDrawAndBatchTermination();
     testBuiltinIsaShape();
     testRcsBatchTerminalMarkerHandling();
-    std::puts("[PASS] Gen12 command encoding and RCS batch validation tests");
+    testTextureSampling();
+    std::puts("[PASS] Gen12 command encoding, RCS validation, and texture sampling tests");
     return 0;
 }
