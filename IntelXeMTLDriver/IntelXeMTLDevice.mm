@@ -1605,6 +1605,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
        destinationSlice:(NSUInteger)destinationSlice
        destinationLevel:(NSUInteger)destinationLevel
       destinationOrigin:(MTLOrigin)destinationOrigin {
+    if (_didEndEncoding) {
+        if (self.commandFailure) self.commandFailure();
+        return;
+    }
     if (sourceSlice != 0U || sourceLevel != 0U ||
         destinationSlice != 0U || destinationLevel != 0U ||
         ![sourceTexture isKindOfClass:[IntelXeMTLTexture class]] ||
