@@ -1454,7 +1454,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         : [dst lockPixelBase:NO bytesPerRow:&dBpr bytesPerPixel:&dBpp];
     if (sameTexture) { dBpr = sBpr; dBpp = sBpp; }
 
-    BOOL copyOk = sBase && dBase && sBpp > 0U && sBpp == dBpp &&
+    BOOL copyOk = sBase && dBase && src.pixelFormat == dst.pixelFormat &&
+        sBpp > 0U && sBpp == dBpp &&
         src.width <= (SIZE_MAX / sBpp) && dst.width <= (SIZE_MAX / dBpp) &&
         sBpr >= src.width * sBpp && dBpr >= dst.width * dBpp &&
         sourceSize.width <= (SIZE_MAX / sBpp);
