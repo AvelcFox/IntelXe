@@ -89,7 +89,7 @@ private:
     bool         fWritesEnabled  = false;
 
     static bool isAllowedReadOnlyDisplayReg(uint32_t offset);
-    static bool isAllowedHardwareScanoutReg(uint32_t offset);
+    static bool isAllowedHardwareWriteReg(uint32_t offset);
     static void decodeAndValidate(DisplayEngineSnapshot &snap);
 };
 #endif
