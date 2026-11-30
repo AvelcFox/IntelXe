@@ -96,6 +96,13 @@ public:
     // Stage H.5: Submits MI_STORE_DATA_IMM + PIPE_CONTROL fence to 3D Render Engine (RCS0).
     bool runRcsSmokeTest(RcsSubmitResult &outResult);
 
+    // Stage L.1: Submits a validated Gen12 3D command batch inline to the RCS0 Execlists ring
+    // followed by MI_STORE_DATA_IMM + PIPE_CONTROL hardware fence completion.
+    bool submitRcsBatch(const uint32_t *dwords, uint32_t dwordCount,
+                        RcsSubmitResult *outResult = nullptr);
+
+    uint64_t completedRcsSubmits() const { return fRcsSubmitSeq; }
+
 private:
     IMmioAccessor        *fMmio            = nullptr;
     IGgttBackend         *fGgtt            = nullptr;
@@ -111,6 +118,7 @@ private:
     uint32_t              fFbPageCount     = 0;
     uint32_t              fFbStrideBytes   = 0;
     uint32_t              fSubmitSeq       = 0;
+    uint32_t              fRcsSubmitSeq    = 0;
     bool                  fDoubleBuffered  = false;
     bool                  fShowingBack     = false;
     bool                  fGpuMayBeActive  = false;

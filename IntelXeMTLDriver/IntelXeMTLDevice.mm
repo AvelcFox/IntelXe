@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "IntelXeGen12Pipeline.hpp"
+#include "IntelXeShaderCompiler.hpp"
 
 // Direct bridge to live IntelXeUserClient on IntelXePCI (BCS0/RCS0 Execlists)
 namespace {
@@ -400,10 +401,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @interface IntelXeMTLLibrary : NSObject <MTLLibrary>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) NSArray<NSString *> *parsedFunctionNames;
 @end
 
 @implementation IntelXeMTLLibrary
-- (NSArray<NSString *> *)functionNames { return @[@"vertex_main", @"fragment_main", @"compute_main"]; }
+- (NSArray<NSString *> *)functionNames {
+    return _parsedFunctionNames.count > 0 ? _parsedFunctionNames : @[@"vertex_main", @"fragment_main", @"compute_main"];
+}
 - (NSArray<NSString *> *)externFunctionNames { return @[]; }
 - (NSString *)installName { return nil; }
 - (NSString *)overrideTriple { return nil; }
@@ -715,6 +719,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (BOOL)submitHardwareBlitRects:(const XeBlitRectWire *)rects count:(uint32_t)count;
 - (BOOL)submitHardwareRcsBatch:(const uint32_t *)dwords count:(uint32_t)count;
 - (uint64_t)hardwareCompletedSubmits;
+- (uint64_t)hardwareCompletedRcsSubmits;
 @end
 
 // ============================================================================
@@ -828,6 +833,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         XeBlitRectWire rect {0U, 0U, 16U, 16U, ((uint32_t)r << 16) | ((uint32_t)g << 8) | b};
         [self appendHardwareBlitRect:rect];
     }
+    // Queue real Gen12 3D PIPELINE_SELECT + 3DSTATE_RASTER + 3DSTATE_WM batch for live RCS0 execution
+    IntelXe::Gen12::Gen12BatchBuilder rcsBatch;
+    rcsBatch.emitPipelineSelect3D();
+    rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
+    [self appendRcsBatchDwords:rcsBatch.data() count:rcsBatch.dwordCount()];
     return enc;
 }
 
@@ -986,10 +996,22 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_xeUserClient == IO_OBJECT_NULL) {
         return 0;
     }
-    uint64_t out[5] = {};
-    uint32_t outCnt = 5;
+    uint64_t out[6] = {};
+    uint32_t outCnt = 6;
     if (IOConnectCallScalarMethod(_xeUserClient, kXeSelectorGetInfo, nullptr, 0, out, &outCnt) == KERN_SUCCESS) {
         return out[4];
+    }
+    return 0;
+}
+
+- (uint64_t)hardwareCompletedRcsSubmits {
+    if (_xeUserClient == IO_OBJECT_NULL) {
+        return 0;
+    }
+    uint64_t out[6] = {};
+    uint32_t outCnt = 6;
+    if (IOConnectCallScalarMethod(_xeUserClient, kXeSelectorGetInfo, nullptr, 0, out, &outCnt) == KERN_SUCCESS && outCnt >= 6) {
+        return out[5];
     }
     return 0;
 }
@@ -1110,9 +1132,27 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     pso.label = descriptor.label ?: @"IntelXeGen12PSO";
     const char *vsName = descriptor.vertexFunction.name.UTF8String;
     const char *fsName = descriptor.fragmentFunction.name.UTF8String;
-    pso.vertexShader = IntelXe::Gen12::compileMetalFunctionToGen12(vsName, false);
-    pso.fragmentShader = IntelXe::Gen12::compileMetalFunctionToGen12(fsName, true);
+    pso.vertexShader = IntelXe::Gen12::compileAirToGen12Isa(vsName, false);
+    pso.fragmentShader = IntelXe::Gen12::compileAirToGen12Isa(fsName, true);
     return pso;
+}
+
+- (IntelXeMTLLibrary *)libraryFromNSData:(NSData *)nsData label:(NSString *)label {
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = label ?: @"IntelXeBinaryLibrary";
+    if (nsData && nsData.length > 0) {
+        IntelXe::Gen12::MetalLibrarySummary sum =
+            IntelXe::Gen12::inspectMetalBinary(nsData.bytes, nsData.length);
+        if (!sum.functionNames.empty()) {
+            NSMutableArray<NSString *> *arr = [NSMutableArray arrayWithCapacity:sum.functionNames.size()];
+            for (const auto &fn : sum.functionNames) {
+                [arr addObject:[NSString stringWithUTF8String:fn.c_str()]];
+            }
+            lib.parsedFunctionNames = arr;
+        }
+    }
+    return lib;
 }
 
 - (id<MTLLibrary>)newDefaultLibrary {
@@ -1132,28 +1172,21 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError * _Nullable __autoreleasing *)error {
-    (void)data;
     if (error) *error = nil;
-    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
-    lib.device = self;
-    lib.label = @"IntelXeDataLibrary";
-    return lib;
+    NSData *nsData = (NSData *)data;
+    return [self libraryFromNSData:nsData label:@"IntelXeDataLibrary"];
 }
 
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
-    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
-    lib.device = self;
-    lib.label = url.lastPathComponent ?: @"IntelXeURLLibrary";
-    return lib;
+    NSData *nsData = url ? [NSData dataWithContentsOfURL:url] : nil;
+    return [self libraryFromNSData:nsData label:url.lastPathComponent ?: @"IntelXeURLLibrary"];
 }
 
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
-    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
-    lib.device = self;
-    lib.label = filepath.lastPathComponent ?: @"IntelXeFileLibrary";
-    return lib;
+    NSData *nsData = filepath ? [NSData dataWithContentsOfFile:filepath] : nil;
+    return [self libraryFromNSData:nsData label:filepath.lastPathComponent ?: @"IntelXeFileLibrary"];
 }
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction error:(NSError * _Nullable __autoreleasing *)error {

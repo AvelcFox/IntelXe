@@ -189,6 +189,7 @@ jobs:
           clang++ -target x86_64-apple-macosx15.0 -std=c++17 -O2 -Wall -Wextra \
             -bundle -fobjc-arc \
             -Wl,-undefined,dynamic_lookup \
+            IntelXeMTLDriver/IntelXeGen12Isa.cpp \
             IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
             IntelXeMTLDriver/IntelXeShaderCompiler.cpp \
             IntelXeMTLDriver/IntelXeMTLDevice.mm \

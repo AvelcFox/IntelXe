@@ -370,8 +370,7 @@ bool IntelXePCI::submitUserRcsBatch(const uint32_t *dwords, uint32_t count) {
     if (!fBcsCtx.isInitialized() || !dwords || count == 0) {
         return false;
     }
-    IntelXe::RcsSubmitResult res {};
-    return fBcsCtx.runRcsSmokeTest(res);
+    return fBcsCtx.submitRcsBatch(dwords, count, nullptr);
 }
 
 bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {

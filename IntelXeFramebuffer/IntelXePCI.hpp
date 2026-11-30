@@ -50,6 +50,7 @@ public:
     bool submitUserRcsBatch(const uint32_t *dwords, uint32_t count);
     bool setScanoutVisible(bool showGpuSurface);
     uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
+    uint64_t completedRcsSubmits() const { return fBcsCtx.completedRcsSubmits(); }
 
 private:
     IOPCIDevice *fPciDevice = nullptr;

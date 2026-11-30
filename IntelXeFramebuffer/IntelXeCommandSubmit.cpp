@@ -622,4 +622,159 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     return outResult.fenceOk;
 }
 
+bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dwordCount,
+                                          RcsSubmitResult *outResult) {
+    RcsSubmitResult localRes {};
+    if (!fInitialized || !fMmio || !fMemMgr || !fMmio->isWritable()) {
+        localRes.failureReason = "ctx_not_initialized";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (!dwords || dwordCount == 0 || dwordCount > 1024U) {
+        localRes.failureReason = "invalid_rcs_batch";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    const GpuMemoryObject *obj = fMemMgr->getObject(fMemId);
+    if (!obj || !obj->cpuVirtAddr) {
+        localRes.failureReason = "ctx_no_va";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+
+    const uint32_t hwspGgtt    = (fGgttBaseEntry + 0U) << kGgttPageShift;
+    const uint32_t ringGgtt    = (fGgttBaseEntry + 1U) << kGgttPageShift;
+    const uint32_t scratchGgtt = (fGgttBaseEntry + 5U) << kGgttPageShift;
+    const uint32_t lrcaGgtt    = (fGgttBaseEntry + 8U) << kGgttPageShift;
+    const uint64_t pml4Phys    = fPpgtt.pml4PhysAddr();
+
+    uint8_t *baseVa = static_cast<uint8_t *>(obj->cpuVirtAddr);
+    uint32_t *ring     = reinterpret_cast<uint32_t *>(baseVa + 1U * kGgttPageSize);
+    volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(baseVa + 5U * kGgttPageSize);
+    uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 9U * kGgttPageSize);
+
+    const uint32_t seq    = ++fRcsSubmitSeq;
+    const uint32_t fence0 = 0x3D000000U | (seq & 0x00FFFFFFU);
+    const uint32_t fence1 = 0x3DF00000U | (seq & 0x000FFFFFU);
+    scratch[0] = 0U;
+    scratch[2] = 0U;
+
+    uint32_t idx = 0;
+    // Copy validated Gen12 3D commands inline (skip MI_BATCH_BUFFER_END 0x05000000 since we are in Ring Buffer)
+    for (uint32_t i = 0; i < dwordCount; ++i) {
+        if (dwords[i] == 0x05000000U) {
+            break;
+        }
+        ring[idx++] = dwords[i];
+    }
+
+    // Append MI_STORE_DATA_IMM -> scratch[0] = fence0
+    ring[idx++] = 0x10400002U;
+    ring[idx++] = scratchGgtt;
+    ring[idx++] = 0U;
+    ring[idx++] = fence0;
+
+    // Append Gen12 PIPE_CONTROL: GGTT(24) + CS Stall(20) + RT Flush(12) + Post-Sync Write Imm(14)
+    ring[idx++] = 0x7A000004U;
+    ring[idx++] = 0x01105000U;
+    ring[idx++] = scratchGgtt + 8U;
+    ring[idx++] = 0U;
+    ring[idx++] = fence1;
+    ring[idx++] = 0U;
+
+    if ((idx & 1U) != 0U) {
+        ring[idx++] = 0x00000000U;
+    }
+    const uint32_t tailBytes = idx * 4U;
+    localRes.tailWritten = tailBytes;
+
+    memset(lrcState, 0, 256U);
+    uint32_t c = 0;
+    lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x1100101BU;
+    lrcState[c++] = 0x02244U; lrcState[c++] = 0x00090009U;
+    lrcState[c++] = 0x02034U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02030U; lrcState[c++] = tailBytes;
+    lrcState[c++] = 0x02038U; lrcState[c++] = ringGgtt;
+    lrcState[c++] = 0x0203CU; lrcState[c++] = ((kRingPages - 1U) << 12) | 0x00000001U;
+    lrcState[c++] = 0x02168U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02140U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02110U; lrcState[c++] = 0x00000010U;
+    lrcState[c++] = 0x0211CU; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02114U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02118U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x021C0U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x021C4U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x021C8U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x11001013U;
+    lrcState[c++] = 0x023A8U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x0228CU; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02288U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02284U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02280U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x0227CU; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02278U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x02274U; lrcState[c++] = static_cast<uint32_t>(pml4Phys >> 32);
+    lrcState[c++] = 0x02270U; lrcState[c++] = static_cast<uint32_t>(pml4Phys & 0xFFFFFFFFULL);
+    lrcState[c++] = 0x02094U; lrcState[c++] = 0x00000000U;
+    lrcState[c++] = 0x05000000U;
+
+    fMemMgr->flushCpuCache(fMemId);
+
+    const bool fwGt = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+    const bool fwRn = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+    if (!fwGt || !fwRn) {
+        if (fwRn) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9); }
+        if (fwGt) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9); }
+        localRes.failureReason = "forcewake_render_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+
+    (void)fMmio->write32(Regs::kRcs0RingHwsPga, hwspGgtt);
+    (void)fMmio->write32(Regs::kRcs0RingModeGen7, Regs::kRingModeRunListSet);
+
+    const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
+    const uint32_t descHi = ((seq & 0x0007FFFFU) << 1) | 2U;
+
+    const bool wLo = fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
+    const bool wHi = fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
+    const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
+    if (wCr) {
+        fGpuMayBeActive = true;
+    }
+    localRes.submitted = (wLo && wHi && wCr);
+
+    for (uint32_t i = 0; i < kPollTries; ++i) {
+        invalidateCacheLine(scratch);
+        const uint32_t s0 = scratch[0];
+        const uint32_t s2 = scratch[2];
+        localRes.scratch0 = s0;
+        localRes.scratch1 = s2;
+        if (s0 == fence0 && s2 == fence1) {
+            localRes.fenceOk = true;
+            break;
+        }
+#ifdef KERNEL
+        IODelay(50);
+#endif
+    }
+
+    (void)fMmio->read32(Regs::kRcs0RingHead, localRes.headAfter);
+    localRes.headAdvanced = ((localRes.headAfter & 0x001FFFFCU) == tailBytes);
+
+    (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+    (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+
+    if (localRes.fenceOk) {
+        fGpuMayBeActive = false;
+    } else {
+        localRes.failureReason = localRes.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
+    }
+    if (outResult) { *outResult = localRes; }
+    return localRes.fenceOk;
+}
+
 } // namespace IntelXe

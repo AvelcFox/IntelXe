@@ -10,14 +10,15 @@
 namespace IntelXe::Gen12 {
 
 struct MetalLibrarySummary {
-    bool isMetallib = false;   // "MTLB" magic
+    bool isMetallib = false;    // "MTLB" magic
     bool isLlvmBitcode = false; // "BC\xc0\xde" magic
     uint32_t versionMajor = 0;
     uint32_t versionMinor = 0;
     size_t byteLength = 0;
+    std::vector<std::string> functionNames;
 };
 
-// Inspect raw Metal AIR / metallib payload from newLibraryWithData / CoreImage / SkyLight
+// Inspect raw Metal AIR / metallib payload and extract function names from MTLB header
 MetalLibrarySummary inspectMetalBinary(const void *data, size_t length);
 
 // Compile a Metal shader function (from AIR metadata or source) into Gen12 EU ISA

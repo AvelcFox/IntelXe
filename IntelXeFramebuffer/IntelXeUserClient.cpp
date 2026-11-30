@@ -79,6 +79,9 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             arguments->scalarOutput[2] = surf ? surf->layout.strideBytes : 0ULL;
             arguments->scalarOutput[3] = fProvider->gopScanoutGgttOffset();
             arguments->scalarOutput[4] = fProvider->completedGpuSubmits();
+            if (arguments->scalarOutputCount >= 6U) {
+                arguments->scalarOutput[5] = fProvider->completedRcsSubmits();
+            }
             return kIOReturnSuccess;
         }
 
