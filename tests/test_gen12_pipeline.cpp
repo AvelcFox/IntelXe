@@ -144,6 +144,34 @@ static void testRcsBatchTerminalMarkerHandling() {
 }
 
 
+static void testRcsCommandWhitelist() {
+    const uint32_t safeBatch[] = {
+        Gen12::kPipelineSelect3D,
+        Gen12::kPipeControl,
+        (1U << 20) | (1U << 12) | (1U << 5),
+        0U, 0U, 0U, 0U,
+        Gen12::k3DStateVfTopology, 0U,
+        Gen12::k3DPrimitive, 0U, 3U, 0U, 1U, 0U, 0U
+    };
+    assert(validateRcsBatchCommands(safeBatch,
+                                    static_cast<uint32_t>(sizeof(safeBatch) / sizeof(safeBatch[0]))));
+
+    const uint32_t registerWrite[] = {0x11000001U, 0x00002000U, 0U};
+    assert(!validateRcsBatchCommands(registerWrite, 3U));
+
+    const uint32_t truncatedPacket[] = {Gen12::kStateBaseAddress, 0U, 0U};
+    assert(!validateRcsBatchCommands(truncatedPacket, 3U));
+
+    const uint32_t arbitraryPipeControl[] = {
+        Gen12::kPipeControl, (1U << 20) | (1U << 12) | (1U << 14),
+        0x08000000U, 0U, 0xDEADBEEFU, 0U
+    };
+    assert(!validateRcsBatchCommands(arbitraryPipeControl, 6U));
+
+    const uint32_t hiddenBatchEnd[] = {Gen12::kPipelineSelect3D, kRcsMiBatchBufferEnd};
+    assert(!validateRcsBatchCommands(hiddenBatchEnd, 2U));
+}
+
 static void testTextureSampling() {
     using namespace IntelXe::TextureSampling;
     const uint32_t pixels[] = {0x11223344U, 0x55667788U};
@@ -182,6 +210,7 @@ int main() {
     testDrawAndBatchTermination();
     testBuiltinIsaShape();
     testRcsBatchTerminalMarkerHandling();
+    testRcsCommandWhitelist();
     testTextureSampling();
     std::puts("[PASS] Gen12 command encoding, RCS validation, and texture sampling tests");
     return 0;
