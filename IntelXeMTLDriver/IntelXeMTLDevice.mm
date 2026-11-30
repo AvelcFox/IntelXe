@@ -82,8 +82,11 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 @interface IntelXeMTLBuffer : NSObject <MTLBuffer> {
     void *_storage;
     NSUInteger _length;
+    NSUInteger _allocatedLength;
     MTLResourceOptions _options;
     BOOL _ownsStorage;
+    uint64_t _ppgttHandle;
+    uint64_t _ppgttGpuVa;
     void (^_deallocator)(void *, NSUInteger);
 }
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -102,10 +105,15 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _length = length;
         _options = options;
         _ownsStorage = YES;
-        size_t allocSize = (length > 0) ? ((length + 4095U) & ~4095U) : 4096U;
-        if (posix_memalign(&_storage, 4096U, allocSize) != 0) {
+        if (length > (NSUIntegerMax - 4095U)) {
             return nil;
         }
+        size_t allocSize = (length > 0) ? ((length + 4095U) & ~((NSUInteger)4095U)) : 4096U;
+        if (posix_memalign(&_storage, 4096U, allocSize) != 0) {
+            _storage = nullptr;
+            return nil;
+        }
+        _allocatedLength = allocSize;
         memset(_storage, 0, allocSize);
     }
     return self;
@@ -127,12 +135,22 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _length = length;
         _options = options;
         _ownsStorage = NO;
+        _allocatedLength = (length <= (NSUIntegerMax - 4095U))
+            ? ((length + 4095U) & ~((NSUInteger)4095U)) : 0U;
         _deallocator = [deallocator copy];
     }
     return self;
 }
 
 - (void)dealloc {
+    // Unmap before releasing the CPU allocation: the kernel pins these pages
+    // while the PPGTT mapping exists.
+    if (_ppgttHandle != 0ULL &&
+        [_device conformsToProtocol:@protocol(IntelXePpgttDeviceBridge)]) {
+        [(id<IntelXePpgttDeviceBridge>)_device unmapUserBufferHandle:_ppgttHandle];
+        _ppgttHandle = 0ULL;
+        _ppgttGpuVa = 0ULL;
+    }
     if (_deallocator && _storage) {
         _deallocator(_storage, _length);
     } else if (_ownsStorage && _storage) {
@@ -143,11 +161,34 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 
 - (void *)contents { return _storage; }
 - (NSUInteger)length { return _length; }
-- (uint64_t)gpuAddress { return (uint64_t)(uintptr_t)_storage; }
+- (uint64_t)gpuAddress {
+    if (_ppgttGpuVa != 0ULL) {
+        return _ppgttGpuVa;
+    }
+    if (!_storage || _length == 0U || _length > (4U * 1024U * 1024U) ||
+        ![_device conformsToProtocol:@protocol(IntelXePpgttDeviceBridge)]) {
+        return 0ULL;
+    }
+
+    @synchronized (self) {
+        if (_ppgttGpuVa == 0ULL) {
+            id<IntelXePpgttDeviceBridge> bridge = (id<IntelXePpgttDeviceBridge>)_device;
+            uint64_t handle = 0ULL;
+            uint64_t gpuVa = 0ULL;
+            if ([bridge mapUserBuffer:_storage size:_length
+                            outHandle:&handle outGpuVa:&gpuVa] &&
+                handle != 0ULL && gpuVa != 0ULL) {
+                _ppgttHandle = handle;
+                _ppgttGpuVa = gpuVa;
+            }
+        }
+    }
+    return _ppgttGpuVa;
+}
 - (MTLStorageMode)storageMode { return (MTLStorageMode)((_options >> 4) & 0xF); }
 - (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_options & 0xF); }
 - (MTLResourceOptions)resourceOptions { return _options; }
-- (NSUInteger)allocatedSize { return (_length + 4095U) & ~4095U; }
+- (NSUInteger)allocatedSize { return _allocatedLength; }
 - (void)didModifyRange:(NSRange)range { (void)range; }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
 
