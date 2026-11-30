@@ -697,6 +697,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     void (^_resourceRetain)(id<MTLResource>);
     void (^_commandFailure)(void);
     BOOL _didEndEncoding;
+    BOOL _encodingFailed;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
@@ -706,9 +707,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
                  commandFailure:(void (^)(void))commandFailure;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
+- (void)markUnsupported;
 @end
 
 @implementation IntelXeMTLRenderCommandEncoder
+
+- (void)markUnsupported {
+    _encodingFailed = YES;
+    [self markUnsupported];
+}
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
                     descriptor:(MTLRenderPassDescriptor *)descriptor
@@ -748,7 +755,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState {
     if (![pipelineState isKindOfClass:[IntelXeMTLRenderPipelineState class]]) {
         _pipeline = nil;
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
 
@@ -771,7 +778,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (viewport.originX != _viewport.originX || viewport.originY != _viewport.originY ||
         viewport.width != _viewport.width || viewport.height != _viewport.height ||
         viewport.znear != _viewport.znear || viewport.zfar != _viewport.zfar) {
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
     }
     _viewport = viewport;
     _hasViewport = YES;
@@ -781,7 +788,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _hasScissor = YES;
     const BOOL fullTarget = _colorTarget && rect.x == 0U && rect.y == 0U &&
         rect.width == _colorTarget.width && rect.height == _colorTarget.height;
-    if (!fullTarget && _commandFailure) _commandFailure();
+    if (!fullTarget) [self markUnsupported];
 }
 - (void)setCullMode:(MTLCullMode)cullMode {
     if (cullMode != MTLCullModeNone && _commandFailure) _commandFailure();
@@ -802,7 +809,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         ![buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
         _vertexBuffer = nil;
         _vertexBufferOffset = 0U;
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
     _vertexBuffer = buffer;
@@ -815,7 +822,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (!bytes || length == 0U || length > (4U * 1024U * 1024U) || index != 0U) {
         _vertexBuffer = nil;
         _vertexBufferOffset = 0U;
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
     IntelXeMTLBuffer *transient =
@@ -835,7 +842,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     if (index != 0U) {
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
     _fragTextures[index] = [texture isKindOfClass:[IntelXeMTLTexture class]]
@@ -845,7 +852,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _fragTextures[index].mipmapLevelCount != 1U ||
         _fragTextures[index].sampleCount != 1U ||
         _fragTextures[index].pixelFormat != MTLPixelFormatBGRA8Unorm)) {
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
     if (_fragTextures[index] && _resourceRetain) {
@@ -854,7 +861,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
     if (index != 0U) {
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
     _fragSamplers[index] = [sampler isKindOfClass:[IntelXeMTLSamplerState class]]
@@ -946,13 +953,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     } else if (primitiveType == MTLPrimitiveTypePoint) {
         gen12Topo = 1U;
     } else {
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
-    if (vertexCount == 0U || instanceCount == 0U) return;
+    if (_encodingFailed || vertexCount == 0U || instanceCount == 0U) return;
     if (!_pipeline || vertexCount > UINT32_MAX ||
         vertexStart > UINT32_MAX || instanceCount > UINT32_MAX) {
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
 
@@ -961,7 +968,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         const uint64_t baseGpuVa = [buffer gpuAddress];
         if (baseGpuVa == 0ULL || _vertexBufferOffset > buffer.length ||
             baseGpuVa > (UINT64_MAX - _vertexBufferOffset)) {
-            if (_commandFailure) _commandFailure();
+            [self markUnsupported];
             return;
         }
         const NSUInteger availableBytes = buffer.length - _vertexBufferOffset;
@@ -969,7 +976,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         const uint64_t drawBytes = static_cast<uint64_t>(vertexCount) * 16ULL;
         if (firstByte > availableBytes || drawBytes > (availableBytes - firstByte) ||
             availableBytes > UINT32_MAX) {
-            if (_commandFailure) _commandFailure();
+            [self markUnsupported];
             return;
         }
         _batch.emitVertexBuffers(baseGpuVa + _vertexBufferOffset, 16U,
@@ -977,7 +984,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _batch.emitVertexElementsFloat4();
     } else if (vertexStart > 3U || vertexCount > (3U - vertexStart)) {
         // The built-in fallback buffer contains exactly three float4 vertices.
-        if (_commandFailure) _commandFailure();
+        [self markUnsupported];
         return;
     }
 
@@ -998,7 +1005,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)indexBuffer; (void)indexBufferOffset;
     // Indexed draws require an index-buffer binding and VF index state. Never
     // reinterpret indexCount as a non-indexed vertexCount.
-    if (_commandFailure) _commandFailure();
+    [self markUnsupported];
 }
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
@@ -1034,7 +1041,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
          indirectBufferOffset:(NSUInteger)indirectBufferOffset {
     (void)primitiveType; (void)indexCount; (void)indexType; (void)indexBuffer;
     (void)indexBufferOffset; (void)indirectBuffer; (void)indirectBufferOffset;
-    if (_commandFailure) _commandFailure();
+    [self markUnsupported];
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
@@ -1051,7 +1058,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         indirectBuffer:(id<MTLBuffer>)indirectBuffer
   indirectBufferOffset:(NSUInteger)indirectBufferOffset {
     (void)primitiveType; (void)indirectBuffer; (void)indirectBufferOffset;
-    if (_commandFailure) _commandFailure();
+    [self markUnsupported];
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
@@ -1065,6 +1072,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return;
     }
     _didEndEncoding = YES;
+    if (_encodingFailed) {
+        _batchSubmit = nil;
+        return;
+    }
     _batch.emitPipeControlFlush(0ULL, 0U);
     _batch.emitBatchEnd();
 
