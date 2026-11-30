@@ -1126,6 +1126,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             // Stage N.1: If the color target is a real IOSurface or MTLTexture mapped in 48-bit PPGTT,
             // point RT0 RENDER_SURFACE_STATE directly to its live GPU VA!
             id<MTLTexture> colorTex = descriptor ? descriptor.colorAttachments[0].texture : nil;
+            BOOL targetReady = NO;
             if ([colorTex isKindOfClass:[IntelXeMTLTexture class]]) {
                 IntelXeMTLTexture *xeTex = (IntelXeMTLTexture *)colorTex;
                 const uint64_t texGpuVa = [xeTex mapIntoPpgttIfNeeded];
@@ -1141,10 +1142,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                             texGpuVa, static_cast<uint32_t>(xeTex.width),
                             static_cast<uint32_t>(xeTex.height),
                             static_cast<uint32_t>(rowPitch));
-                    [xeDev uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapSurfaceStateOffset + IntelXe::Gen12::kRt0SurfaceStateOffset)
-                                             data:rt0.dw
-                                             size:sizeof(rt0.dw)];
+                    targetReady = [xeDev uploadRcsStateAtOffset:
+                        (IntelXe::Gen12::kHeapSurfaceStateOffset + IntelXe::Gen12::kRt0SurfaceStateOffset)
+                        data:rt0.dw size:sizeof(rt0.dw)];
                 }
+            }
+            if (!targetReady) {
+                // Do not submit a draw with a stale/default RT0 surface state.
+                // The current Gen12 path supports only mapped BGRA8 render targets.
+                _commandEncodingFailed = YES;
             }
             rcsBatch.emitStateBaseAddress(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset,
                                           heapVa + IntelXe::Gen12::kHeapSurfaceStateOffset,
@@ -1163,9 +1169,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             // Do not enqueue an unconditional diagnostic draw here; user draws
             // are appended by the render encoder when endEncoding() is called.
         } else {
+            _commandEncodingFailed = YES;
             rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
         }
     } else {
+        _commandEncodingFailed = YES;
         rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
     }
     [self appendRcsBatchDwords:rcsBatch.data() count:rcsBatch.dwordCount()];
