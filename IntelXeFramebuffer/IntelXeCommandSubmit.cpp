@@ -518,7 +518,9 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
 
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
-    // Hardware VSync Page Flip: switch PLANE_SURF_A and wait for PLANE_SURFLIVE_A on VBlank
+    // Hardware VSync Page Flip: switch PLANE_SURF_A and require the live
+    // surface register to confirm the transition before changing buffer ownership.
+    bool flipConfirmed = !(flipAfterSubmit && fDoubleBuffered);
     if (localRes.fenceOk && flipAfterSubmit && fDoubleBuffered) {
         const uint32_t flipReg = targetGgttOffset & Regs::kPlaneSurfAddrMask;
         if (fMmio->write32(Regs::kPlaneSurfA, flipReg)) {
@@ -526,18 +528,26 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
                 uint32_t live = 0;
                 if (fMmio->read32(Regs::kPlaneSurfLiveA, live) &&
                     ((live & Regs::kPlaneSurfAddrMask) == flipReg)) {
+                    flipConfirmed = true;
                     break;
                 }
 #ifdef KERNEL
                 IODelay(200);
 #endif
             }
+        }
+        if (flipConfirmed) {
             fShowingBack = drawToBack;
         }
     }
 
     if (localRes.fenceOk) {
-        fGpuMayBeActive = false;
+        // If scanout ownership is ambiguous, block further rendering and keep
+        // both buffers pinned until the controller is reinitialized.
+        fGpuMayBeActive = !flipConfirmed;
+        if (!flipConfirmed) {
+            localRes.failureReason = "page_flip_timeout";
+        }
     } else {
         localRes.failureReason = localRes.headAdvanced ? "head_ok_fence_mismatch" : "execlist_timeout";
     }
