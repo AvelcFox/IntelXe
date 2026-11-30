@@ -633,9 +633,24 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState {
-    if ([pipelineState isKindOfClass:[IntelXeMTLRenderPipelineState class]]) {
-        _pipeline = (IntelXeMTLRenderPipelineState *)pipelineState;
+    if (![pipelineState isKindOfClass:[IntelXeMTLRenderPipelineState class]]) {
+        _pipeline = nil;
+        return;
     }
+
+    _pipeline = (IntelXeMTLRenderPipelineState *)pipelineState;
+
+    // The current bring-up compiler supports the built-in Tiger Lake VS and
+    // two built-in PS variants. Their code is uploaded by
+    // ensureRcs3DStateHeapInitialized before this encoder is created.
+    const uint32_t psKernelOffset =
+        (_pipeline.fragmentShader.kind == IntelXe::Gen12::BuiltinShaderKind::TexturedQuadPS ||
+         _pipeline.fragmentShader.kind == IntelXe::Gen12::BuiltinShaderKind::AlphaCompositePS)
+            ? IntelXe::Gen12::kPsCompositeKernelOffset
+            : IntelXe::Gen12::kPsSolidKernelOffset;
+    _batch.emitShaderStages(IntelXe::Gen12::kVsKernelOffset,
+                            psKernelOffset,
+                            true);
 }
 
 - (void)setViewport:(MTLViewport)viewport { _viewport = viewport; _hasViewport = YES; }
@@ -724,7 +739,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     } else if (primitiveType == MTLPrimitiveTypePoint) {
         gen12Topo = 1U;
     }
-    if (vertexCount == 0U || vertexCount > UINT32_MAX ||
+    if (!_pipeline || vertexCount == 0U || vertexCount > UINT32_MAX ||
         vertexStart > UINT32_MAX || instanceCount > UINT32_MAX) {
         return;
     }
@@ -1068,10 +1083,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             // Stage N.2: Program VF Vertex Buffer + Vertex Elements + VS/SBE/PS stages + 3DPRIMITIVE
             rcsBatch.emitVertexBuffers(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset, 16U, 48U);
             rcsBatch.emitVertexElementsFloat4();
-            rcsBatch.emitShaderStages(IntelXe::Gen12::kVsKernelOffset,
-                                      IntelXe::Gen12::kPsSolidKernelOffset,
-                                      false);
-            rcsBatch.emitDrawPrimitive(3U, 1U, 0U, 4U /* 3DPRIM_TRILIST */);
+            // Shader-stage state is emitted by setRenderPipelineState().
+            // Do not enqueue an unconditional diagnostic draw here; user draws
+            // are appended by the render encoder when endEncoding() is called.
         } else {
             rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
         }
