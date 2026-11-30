@@ -192,6 +192,7 @@ jobs:
           mkdir -p build/IntelXeMTLDriver.bundle/Contents/MacOS
           cp IntelXeMTLDriver/Info.plist build/IntelXeMTLDriver.bundle/Contents/Info.plist
           clang++ -target x86_64-apple-macosx15.0 -std=c++17 -O2 -Wall -Wextra \
+            -I. \
             -bundle -fobjc-arc \
             -Wl,-undefined,dynamic_lookup \
             IntelXeMTLDriver/IntelXeGen12Isa.cpp \
