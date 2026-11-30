@@ -139,6 +139,14 @@ constexpr uint32_t kBxtBlcPwmCtl1       = 0xC8250; // BXT_BLC_PWM_CTL(0): bit 31
 constexpr uint32_t kBxtBlcPwmFreq1      = 0xC8254; // BXT_BLC_PWM_FREQ(0)
 constexpr uint32_t kBxtBlcPwmDuty1      = 0xC8258; // BXT_BLC_PWM_DUTY(0)
 
+// --- Gen12 Tiger Lake MOCS cache policy ---
+constexpr uint32_t kGen12GlobalMocs0       = 0x04000U; // GEN12_GLOBAL_MOCS(0)
+constexpr uint32_t kGen12GlobalMocs1       = 0x04004U; // GEN12_GLOBAL_MOCS(1)
+constexpr uint32_t kGen9LncfcMocs0         = 0x0B020U; // GEN9_LNCFCMOCS(0), entries 0 and 1
+constexpr uint32_t kGen12MocsPteControl    = 0x00000000U; // LE_0_PAGETABLE | LE_TC_0_PAGETABLE
+constexpr uint32_t kGen12MocsPteL3cc       = 0x00000010U; // L3_1_UC
+constexpr uint32_t kGen12MocsPteL3ccPair   = 0x00100010U; // MOCS indices 0 and 1
+
 // --- Stage G: Tiger Lake (Gen12) GT Forcewake & Engine Discovery ---
 constexpr uint32_t kForcewakeRenderGen9     = 0x0A278; // FORCEWAKE_RENDER_GEN9
 constexpr uint32_t kForcewakeAckRenderGen9  = 0x00D84; // FORCEWAKE_ACK_RENDER_GEN9
