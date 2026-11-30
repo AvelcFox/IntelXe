@@ -617,6 +617,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             h = (uint32_t)tex.height;
             if ([tex isKindOfClass:[IntelXeMTLTexture class]]) {
                 _colorTarget = (IntelXeMTLTexture *)tex;
+                if (_resourceRetain) {
+                    _resourceRetain(_colorTarget);
+                }
                 if (descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
                     [_colorTarget clearWithColor:descriptor.colorAttachments[0].clearColor];
                 }
@@ -659,6 +662,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     if (index < 8) {
         _fragTextures[index] = [texture isKindOfClass:[IntelXeMTLTexture class]] ? (IntelXeMTLTexture *)texture : nil;
+        if (_fragTextures[index] && _resourceRetain) {
+            _resourceRetain(_fragTextures[index]);
+        }
     }
 }
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { (void)sampler; (void)index; }
