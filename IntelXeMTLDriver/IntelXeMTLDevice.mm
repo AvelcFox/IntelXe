@@ -695,10 +695,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (BOOL)supportIndirectCommandBuffers { return NO; }
 @end
 
-@interface IntelXeMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder>
+@interface IntelXeMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder> {
+    BOOL _didEndEncoding;
+}
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) void (^commandFailure)(void);
+@property (nonatomic, copy) void (^encoderEnded)(void);
 @end
 
 @implementation IntelXeMTLComputeCommandEncoder
@@ -754,6 +757,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     void (^_postSubmit)(dispatch_block_t);
     void (^_gpuDrawRecorded)(void);
     void (^_commandFailure)(void);
+    void (^_encoderEnded)(void);
     BOOL _didEndEncoding;
     BOOL _encodingFailed;
 }
@@ -765,7 +769,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
                      postSubmit:(void (^)(dispatch_block_t))postSubmit
                  gpuDrawRecorded:(void (^)(void))gpuDrawRecorded
-                 commandFailure:(void (^)(void))commandFailure;
+                 commandFailure:(void (^)(void))commandFailure
+                    encoderEnded:(void (^)(void))encoderEnded;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 - (void)markUnsupported;
 @end
@@ -783,7 +788,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
                      postSubmit:(void (^)(dispatch_block_t))postSubmit
                  gpuDrawRecorded:(void (^)(void))gpuDrawRecorded
-                 commandFailure:(void (^)(void))commandFailure {
+                 commandFailure:(void (^)(void))commandFailure
+                    encoderEnded:(void (^)(void))encoderEnded {
     self = [super init];
     if (self) {
         _device = device;
@@ -793,6 +799,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _postSubmit = [postSubmit copy];
         _gpuDrawRecorded = [gpuDrawRecorded copy];
         _commandFailure = [commandFailure copy];
+        _encoderEnded = [encoderEnded copy];
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
         if (descriptor && descriptor.colorAttachments[0].texture) {
@@ -1328,6 +1335,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return;
     }
     _didEndEncoding = YES;
+    if (_encoderEnded) _encoderEnded();
+    _encoderEnded = nil;
     if (_encodingFailed) {
         _batchSubmit = nil;
         _postSubmit = nil;
@@ -1363,11 +1372,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 @interface IntelXeMTLBlitCommandEncoder : NSObject <MTLBlitCommandEncoder> {
     IntelXe::Gen12::Gen12BatchBuilder _batch;
+    BOOL _didEndEncoding;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) void (^commandFailure)(void);
 @property (nonatomic, copy) BOOL (^operationAllowed)(void);
+@property (nonatomic, copy) void (^encoderEnded)(void);
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
 
@@ -1564,7 +1575,10 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (void)endEncoding {
+    if (_didEndEncoding) return;
+    _didEndEncoding = YES;
     _batch.emitBatchEnd();
+    if (self.encoderEnded) self.encoderEnded();
 }
 
 @end
@@ -1610,6 +1624,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     BOOL _hasGpuRenderDraw;
     BOOL _hasCpuBlitOperation;
     NSUInteger _renderEncoderCount;
+    NSUInteger _openEncoderCount;
 }
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
@@ -1617,7 +1632,9 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation;
 - (void)markGpuRenderDraw;
-- (void)registerRenderEncoder;
+- (BOOL)registerEncoder;
+- (void)endEncoder;
+- (BOOL)registerRenderEncoder;
 - (BOOL)recordCpuBlitOperation;
 @end
 
@@ -1746,16 +1763,27 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     return YES;
 }
 
-- (void)registerRenderEncoder {
+- (BOOL)registerEncoder {
     if (_status == MTLCommandBufferStatusCommitted ||
         _status == MTLCommandBufferStatusScheduled ||
         _status == MTLCommandBufferStatusCompleted ||
         _status == MTLCommandBufferStatusError) {
         _commandEncodingFailed = YES;
-        return;
+        return NO;
     }
+    ++_openEncoderCount;
+    return YES;
+}
+
+- (void)endEncoder {
+    if (_openEncoderCount > 0U) --_openEncoderCount;
+}
+
+- (BOOL)registerRenderEncoder {
+    if (![self registerEncoder]) return NO;
     ++_renderEncoderCount;
     if (_hasCpuFallback) _commandEncodingFailed = YES;
+    return YES;
 }
 
 - (void)commit {
@@ -1766,6 +1794,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         return;
     }
 
+    if (_openEncoderCount != 0U) _commandEncodingFailed = YES;
     _status = MTLCommandBufferStatusCommitted;
     _status = MTLCommandBufferStatusScheduled;
     for (MTLCommandBufferHandler h in _scheduledHandlers) {
@@ -1831,7 +1860,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 - (void)waitUntilCompleted {}
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
-    [self registerRenderEncoder];
+    const BOOL registered = [self registerRenderEncoder];
     __weak IntelXeMTLCommandBuffer *weakSelf = self;
     IntelXeMTLRenderCommandEncoder *enc =
         [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device
@@ -1852,6 +1881,9 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         }
                                                 commandFailure:^{
             if (weakSelf) weakSelf->_commandEncodingFailed = YES;
+        }
+                                                   encoderEnded:^{
+            if (registered) [weakSelf endEncoder];
         }];
     // Render-pass clears are handled against the selected texture by the render
     // encoder. Do not enqueue a hard-coded 16x16 BCS blit here: it would modify
@@ -1924,8 +1956,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
+    const BOOL registered = [self registerEncoder];
+    __weak IntelXeMTLCommandBuffer *weakSelf = self;
     IntelXeMTLBlitCommandEncoder *enc =
         [[IntelXeMTLBlitCommandEncoder alloc] initWithDevice:_device];
+    enc.encoderEnded = ^{
+        if (registered) [weakSelf endEncoder];
+    };
     enc.commandFailure = ^{
         _commandEncodingFailed = YES;
     };
@@ -1936,8 +1973,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder {
+    const BOOL registered = [self registerEncoder];
+    __weak IntelXeMTLCommandBuffer *weakSelf = self;
     IntelXeMTLComputeCommandEncoder *enc = [IntelXeMTLComputeCommandEncoder new];
     enc.device = _device;
+    enc.encoderEnded = ^{
+        if (registered) [weakSelf endEncoder];
+    };
     enc.commandFailure = ^{
         _commandEncodingFailed = YES;
     };
