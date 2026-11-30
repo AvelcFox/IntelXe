@@ -121,6 +121,14 @@ static void testRcsBatchTerminalMarkerHandling() {
     assert(!getRcsBatchPayloadDwordCount(markerOnly, 2U, payloadCount));
     assert(!getRcsBatchPayloadDwordCount(nullptr, 1U, payloadCount));
     assert(!getRcsBatchPayloadDwordCount(payloadWithPad, kRcsMaxBatchDwords + 1U, payloadCount));
+
+    uint32_t ringDwords = 0U;
+    assert(getRcsBatchRingDwordCount(1U, 16U, ringDwords));
+    assert(ringDwords == 12U);
+    assert(getRcsBatchRingDwordCount(2U, 12U, ringDwords));
+    assert(ringDwords == 12U);
+    assert(!getRcsBatchRingDwordCount(2U, 11U, ringDwords));
+    assert(!getRcsBatchRingDwordCount(0U, 4096U, ringDwords));
 }
 
 int main() {
