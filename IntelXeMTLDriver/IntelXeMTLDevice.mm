@@ -494,6 +494,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @interface IntelXeMTLSamplerState : NSObject <MTLSamplerState>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, assign) MTLSamplerMinMagFilter minFilter;
+@property (nonatomic, assign) MTLSamplerMinMagFilter magFilter;
+@property (nonatomic, assign) MTLSamplerAddressMode sAddressMode;
+@property (nonatomic, assign) MTLSamplerAddressMode tAddressMode;
 @end
 @implementation IntelXeMTLSamplerState
 @end
@@ -599,6 +603,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong MTLRenderPassDescriptor *_passDesc;
     __strong IntelXeMTLTexture *_colorTarget;
     __strong IntelXeMTLTexture *_fragTextures[8];
+    __strong IntelXeMTLSamplerState *_fragSamplers[8];
     __strong id<MTLBuffer> _vertexBuffer;
     NSUInteger _vertexBufferOffset;
     MTLViewport _viewport;
@@ -715,7 +720,88 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         }
     }
 }
-- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { (void)sampler; (void)index; }
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+    if (index < 8U) {
+        _fragSamplers[index] = [sampler isKindOfClass:[IntelXeMTLSamplerState class]]
+            ? (IntelXeMTLSamplerState *)sampler : nil;
+    }
+}
+
+static BOOL intelXeResolveTexelIndex(int64_t input, NSUInteger extent,
+                                     MTLSamplerAddressMode mode, NSUInteger *output) {
+    if (extent == 0U || !output) return NO;
+    const int64_t size = static_cast<int64_t>(extent);
+    switch (mode) {
+        case MTLSamplerAddressModeClampToEdge:
+        case MTLSamplerAddressModeClampToBorderColor:
+            *output = static_cast<NSUInteger>(input < 0 ? 0 : (input >= size ? size - 1 : input));
+            return YES;
+        case MTLSamplerAddressModeClampToZero:
+            if (input < 0 || input >= size) return NO;
+            *output = static_cast<NSUInteger>(input);
+            return YES;
+        case MTLSamplerAddressModeRepeat: {
+            int64_t wrapped = input % size;
+            if (wrapped < 0) wrapped += size;
+            *output = static_cast<NSUInteger>(wrapped);
+            return YES;
+        }
+        case MTLSamplerAddressModeMirrorRepeat: {
+            if (size > (INT64_MAX / 2)) return NO;
+            const int64_t period = size * 2;
+            int64_t wrapped = input % period;
+            if (wrapped < 0) wrapped += period;
+            if (wrapped >= size) wrapped = period - 1 - wrapped;
+            *output = static_cast<NSUInteger>(wrapped);
+            return YES;
+        }
+        default:
+            return NO;
+    }
+}
+
+static uint32_t intelXeFetchTexel(const uint8_t *base, NSUInteger pitch,
+                                  NSUInteger width, NSUInteger height,
+                                  int64_t x, int64_t y,
+                                  MTLSamplerAddressMode sMode,
+                                  MTLSamplerAddressMode tMode) {
+    NSUInteger sx = 0U, sy = 0U;
+    if (!intelXeResolveTexelIndex(x, width, sMode, &sx) ||
+        !intelXeResolveTexelIndex(y, height, tMode, &sy)) return 0U;
+    return *reinterpret_cast<const uint32_t *>(base + sy * pitch + sx * 4U);
+}
+
+static uint32_t intelXeSampleTexture(const uint8_t *base, NSUInteger pitch,
+                                     NSUInteger width, NSUInteger height,
+                                     double u, double v, BOOL linear,
+                                     MTLSamplerAddressMode sMode,
+                                     MTLSamplerAddressMode tMode) {
+    if (!linear) {
+        const int64_t x = static_cast<int64_t>(floor(u * width));
+        const int64_t y = static_cast<int64_t>(floor(v * height));
+        return intelXeFetchTexel(base, pitch, width, height, x, y, sMode, tMode);
+    }
+    const double px = u * width - 0.5;
+    const double py = v * height - 0.5;
+    const int64_t x0 = static_cast<int64_t>(floor(px));
+    const int64_t y0 = static_cast<int64_t>(floor(py));
+    const double fx = px - floor(px);
+    const double fy = py - floor(py);
+    const uint32_t p00 = intelXeFetchTexel(base, pitch, width, height, x0,     y0,     sMode, tMode);
+    const uint32_t p10 = intelXeFetchTexel(base, pitch, width, height, x0 + 1, y0,     sMode, tMode);
+    const uint32_t p01 = intelXeFetchTexel(base, pitch, width, height, x0,     y0 + 1, sMode, tMode);
+    const uint32_t p11 = intelXeFetchTexel(base, pitch, width, height, x0 + 1, y0 + 1, sMode, tMode);
+    uint32_t result = 0U;
+    for (uint32_t shift = 0U; shift < 32U; shift += 8U) {
+        const double a = static_cast<double>((p00 >> shift) & 0xFFU) * (1.0 - fx) +
+                         static_cast<double>((p10 >> shift) & 0xFFU) * fx;
+        const double b = static_cast<double>((p01 >> shift) & 0xFFU) * (1.0 - fx) +
+                         static_cast<double>((p11 >> shift) & 0xFFU) * fx;
+        const uint32_t channel = static_cast<uint32_t>(fmin(255.0, fmax(0.0, a * (1.0 - fy) + b * fy)) + 0.5);
+        result |= channel << shift;
+    }
+    return result;
+}
 
 - (void)compositeBoundTextureIntoTarget {
     IntelXeMTLTexture *src = _fragTextures[0];
@@ -734,13 +820,21 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         if (vx < dstW && vy < dstH) {
             if (vx + vw > dstW) vw = dstW - vx;
             if (vy + vh > dstH) vh = dstH - vy;
+            IntelXeMTLSamplerState *sampler = _fragSamplers[0];
+            const BOOL linear = sampler
+                ? (sampler.magFilter == MTLSamplerMinMagFilterLinear)
+                : NO;
+            const MTLSamplerAddressMode sMode = sampler
+                ? sampler.sAddressMode : MTLSamplerAddressModeClampToEdge;
+            const MTLSamplerAddressMode tMode = sampler
+                ? sampler.tAddressMode : MTLSamplerAddressModeClampToEdge;
             for (NSUInteger y = 0; y < vh; ++y) {
-                NSUInteger sy = (y * srcH) / vh;
-                const uint32_t *srow = (const uint32_t *)(srcBase + sy * srcBpr);
                 uint32_t *drow = (uint32_t *)(dstBase + (vy + y) * dstBpr) + vx;
+                const double v = (static_cast<double>(y) + 0.5) / static_cast<double>(vh);
                 for (NSUInteger x = 0; x < vw; ++x) {
-                    NSUInteger sx = (x * srcW) / vw;
-                    uint32_t sp = srow[sx];
+                    const double u = (static_cast<double>(x) + 0.5) / static_cast<double>(vw);
+                    uint32_t sp = intelXeSampleTexture(srcBase, srcBpr, srcW, srcH,
+                                                       u, v, linear, sMode, tMode);
                     uint32_t sa = (sp >> 24) & 0xFFU;
                     if (sa == 255U) {
                         drow[x] = sp;
@@ -1587,6 +1681,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     IntelXeMTLSamplerState *s = [IntelXeMTLSamplerState new];
     s.device = self;
     s.label = descriptor.label;
+    s.minFilter = descriptor.minFilter;
+    s.magFilter = descriptor.magFilter;
+    s.sAddressMode = descriptor.sAddressMode;
+    s.tAddressMode = descriptor.tAddressMode;
     return s;
 }
 
