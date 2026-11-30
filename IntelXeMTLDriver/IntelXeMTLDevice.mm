@@ -761,17 +761,40 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
         if (descriptor && descriptor.colorAttachments[0].texture) {
-            id<MTLTexture> tex = descriptor.colorAttachments[0].texture;
-            w = (uint32_t)tex.width;
-            h = (uint32_t)tex.height;
-            if ([tex isKindOfClass:[IntelXeMTLTexture class]]) {
+            MTLRenderPassColorAttachmentDescriptor *attachment = descriptor.colorAttachments[0];
+            id<MTLTexture> tex = attachment.texture;
+            const BOOL supportedTarget =
+                [tex isKindOfClass:[IntelXeMTLTexture class]] &&
+                ((IntelXeMTLTexture *)tex).isBGRA8RenderTarget &&
+                tex.width > 0U && tex.height > 0U &&
+                tex.width <= 16384U && tex.height <= 16384U &&
+                attachment.resolveTexture == nil &&
+                attachment.storeAction == MTLStoreActionStore;
+            if (supportedTarget) {
                 _colorTarget = (IntelXeMTLTexture *)tex;
-                if (_resourceRetain) {
-                    _resourceRetain(_colorTarget);
+                w = static_cast<uint32_t>(tex.width);
+                h = static_cast<uint32_t>(tex.height);
+                if (_resourceRetain) _resourceRetain(_colorTarget);
+                if (attachment.loadAction == MTLLoadActionClear) {
+                    [_colorTarget clearWithColor:attachment.clearColor];
                 }
-                if (descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
-                    [_colorTarget clearWithColor:descriptor.colorAttachments[0].clearColor];
+            } else {
+                [self markUnsupported];
+            }
+        } else {
+            [self markUnsupported];
+        }
+        if (descriptor) {
+            for (NSUInteger i = 1U; i < 8U; ++i) {
+                if (descriptor.colorAttachments[i].texture ||
+                    descriptor.colorAttachments[i].resolveTexture) {
+                    [self markUnsupported];
+                    break;
                 }
+            }
+            if (descriptor.depthAttachment.texture || descriptor.stencilAttachment.texture ||
+                descriptor.renderTargetArrayLength != 1U) {
+                [self markUnsupported];
             }
         }
         _viewport = (MTLViewport){0.0, 0.0, (double)w, (double)h, 0.0, 1.0};
