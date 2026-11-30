@@ -108,7 +108,8 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _length = length;
         _options = options;
         _ownsStorage = YES;
-        if (length == 0U || length > (16U * 1024U * 1024U) ||
+        if (((options >> 4U) & 0xFU) != MTLStorageModeShared ||
+            length == 0U || length > (16U * 1024U * 1024U) ||
             length > (NSUIntegerMax - 4095U)) {
             return nil;
         }
@@ -135,7 +136,8 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
     self = [super init];
     if (self) {
         _device = device;
-        if (!pointer || length == 0U || length > (16U * 1024U * 1024U) ||
+        if (((options >> 4U) & 0xFU) != MTLStorageModeShared ||
+            !pointer || length == 0U || length > (16U * 1024U * 1024U) ||
             length > (NSUIntegerMax - 4095U)) {
             return nil;
         }
@@ -247,8 +249,22 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             return 8;
         case MTLPixelFormatRGBA32Float:
             return 16;
+        case MTLPixelFormatBGRA8Unorm:
+        case MTLPixelFormatBGRA8Unorm_sRGB:
+        case MTLPixelFormatRGBA8Unorm:
+        case MTLPixelFormatRGBA8Unorm_sRGB:
+        case MTLPixelFormatR32Float:
+        case MTLPixelFormatR32Uint:
+        case MTLPixelFormatR32Sint:
+        case MTLPixelFormatRG16Float:
+        case MTLPixelFormatRG16Unorm:
+        case MTLPixelFormatRG16Uint:
+        case MTLPixelFormatRG16Sint:
+        case MTLPixelFormatRGB10A2Unorm:
+        case MTLPixelFormatRG11B10Float:
+            return 4;
         default:
-            return 4; // BGRA8Unorm, RGBA8Unorm, RGB10A2Unorm, etc.
+            return 0; // Compressed and unhandled formats must not be treated as linear 4-byte pixels.
     }
 }
 
@@ -257,10 +273,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)desc iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane {
     self = [super init];
     if (self) {
+        if (!desc || desc.storageMode != MTLStorageModeShared ||
+            desc.textureType != MTLTextureType2D || desc.mipmapLevelCount != 1U ||
+            desc.sampleCount != 1U) {
+            return nil;
+        }
         _device = device;
         _desc = [desc copy];
         _iosurfacePlane = plane;
         _bytesPerPixel = bytesPerPixelForFormat(desc.pixelFormat);
+        if (_bytesPerPixel == 0U) return nil;
         if (surface) {
             CFRetain(surface);
             _iosurface = surface;
