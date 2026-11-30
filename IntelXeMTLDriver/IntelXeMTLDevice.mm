@@ -2314,12 +2314,20 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
             userInfo:@{NSLocalizedDescriptionKey: @"The current Gen12 render path supports BGRA8Unorm color attachments only."}];
         return nil;
     }
+    BOOL hasAdditionalColorAttachment = NO;
+    for (NSUInteger i = 1U; i < 8U; ++i) {
+        if (descriptor.colorAttachments[i].pixelFormat != MTLPixelFormatInvalid) {
+            hasAdditionalColorAttachment = YES;
+            break;
+        }
+    }
     if (descriptor.colorAttachments[0].blendingEnabled ||
         descriptor.colorAttachments[0].writeMask != MTLColorWriteMaskAll ||
         descriptor.depthAttachmentPixelFormat != MTLPixelFormatInvalid ||
         descriptor.stencilAttachmentPixelFormat != MTLPixelFormatInvalid ||
         descriptor.alphaToCoverageEnabled || descriptor.alphaToOneEnabled ||
-        !descriptor.rasterizationEnabled) {
+        !descriptor.rasterizationEnabled || hasAdditionalColorAttachment ||
+        descriptor.maxVertexAmplificationCount != 1U) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:5
             userInfo:@{NSLocalizedDescriptionKey: @"Blending, depth/stencil attachments, and alpha-to-coverage are not implemented."}];
         return nil;
