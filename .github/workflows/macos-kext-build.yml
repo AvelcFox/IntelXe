@@ -6,6 +6,12 @@ on:
       - fix/gen12-pipeline-dispatch
     paths:
       - .github/workflows/macos-kext-build.yml
+      - CMakeLists.txt
+      - Shared/**
+      - IntelXeFramebuffer/**
+      - IntelXeMTLDriver/**
+      - tools/IntelXeTriangleApp/**
+      - scripts/**
   workflow_dispatch:
 
 concurrency:
