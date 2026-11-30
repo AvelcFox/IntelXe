@@ -903,6 +903,54 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                          options:MTLResourceStorageModeShared];
     [self setVertexBuffer:transient offset:0U atIndex:index];
 }
+
+- (void)setVertexBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (index != 0U || !_vertexBuffer || offset >= _vertexBuffer.length) {
+        [self markUnsupported];
+        return;
+    }
+    _vertexBufferOffset = offset;
+}
+
+- (void)setVertexBuffers:(const id<MTLBuffer>[])buffers
+                 offsets:(const NSUInteger[])offsets
+               withRange:(NSRange)range {
+    if (!buffers || !offsets || range.location != 0U || range.length != 1U) {
+        [self markUnsupported];
+        return;
+    }
+    [self setVertexBuffer:buffers[0] offset:offsets[0] atIndex:0U];
+}
+
+- (void)setBlendColorRed:(float)red green:(float)green blue:(float)blue alpha:(float)alpha {
+    (void)red; (void)green; (void)blue; (void)alpha;
+}
+
+- (void)setDepthBias:(float)depthBias slopeScale:(float)slopeScale clamp:(float)clamp {
+    if (depthBias != 0.0f || slopeScale != 0.0f || clamp != 0.0f) [self markUnsupported];
+}
+
+- (void)setStencilReferenceValue:(uint32_t)referenceValue {
+    if (referenceValue != 0U) [self markUnsupported];
+}
+
+- (void)setStencilFrontReferenceValue:(uint32_t)frontReferenceValue
+                   backReferenceValue:(uint32_t)backReferenceValue {
+    if (frontReferenceValue != 0U || backReferenceValue != 0U) [self markUnsupported];
+}
+
+- (void)setVisibilityResultMode:(MTLVisibilityResultMode)mode offset:(NSUInteger)offset {
+    (void)offset;
+    if (mode != MTLVisibilityResultModeDisabled) [self markUnsupported];
+}
+
+- (void)setTriangleFillMode:(MTLTriangleFillMode)fillMode {
+    if (fillMode != MTLTriangleFillModeFill) [self markUnsupported];
+}
+
+- (void)setDepthClipMode:(MTLDepthClipMode)depthClipMode {
+    if (depthClipMode != MTLDepthClipModeClip) [self markUnsupported];
+}
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     (void)offset; (void)index;
     if (buffer) [self markUnsupported];
@@ -911,6 +959,33 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)length; (void)index;
     if (bytes) [self markUnsupported];
 }
+- (void)setFragmentTextures:(const id<MTLTexture>[])textures withRange:(NSRange)range {
+    if (!textures || range.location != 0U || range.length != 1U) {
+        [self markUnsupported];
+        return;
+    }
+    [self setFragmentTexture:textures[0] atIndex:0U];
+}
+
+- (void)setFragmentSamplerStates:(const id<MTLSamplerState>[])samplers withRange:(NSRange)range {
+    if (!samplers || range.location != 0U || range.length != 1U) {
+        [self markUnsupported];
+        return;
+    }
+    [self setFragmentSamplerState:samplers[0] atIndex:0U];
+}
+
+- (void)setFragmentBuffers:(const id<MTLBuffer>[])buffers
+                   offsets:(const NSUInteger[])offsets
+                 withRange:(NSRange)range {
+    (void)offsets;
+    if (!buffers || range.location != 0U || range.length != 1U) {
+        [self markUnsupported];
+        return;
+    }
+    if (buffers[0]) [self markUnsupported];
+}
+
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     if (index != 0U) {
         [self markUnsupported];
