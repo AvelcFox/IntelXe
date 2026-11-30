@@ -67,6 +67,7 @@ bool IntelXePPGTT::initialize(IntelXeMemoryManager *memMgr) {
     fPdPhys      = pdPhys;
     for (uint32_t i = 0; i < 512U; ++i) {
         fPdToPtSlot[i] = -1;
+        fPdMappedPages[i] = 0;
     }
     fNextPtIdx   = 0;
     fInitialized = true;
@@ -87,6 +88,7 @@ void IntelXePPGTT::shutdown() {
     }
     for (uint32_t i = 0; i < 512U; ++i) {
         fPdToPtSlot[i] = -1;
+        fPdMappedPages[i] = 0;
     }
     fNextPtIdx   = 0;
     fInitialized = false;
@@ -145,6 +147,9 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
             return false;
         }
         const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (fPdMappedPages[pdIdx] != 0U) {
+            return false;
+        }
         if (rememberedSlot < 0) {
             ++newPtsRequired;
         } else if (static_cast<uint32_t>(rememberedSlot) >= fNextPtIdx ||
@@ -177,6 +182,7 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         }
 
         pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
+        fPdMappedPages[pdIdx] = static_cast<uint16_t>(countInPt);
     }
     fMemMgr->flushCpuCache(fTableMemId);
     return true;
@@ -228,6 +234,9 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
             return false;
         }
         const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (fPdMappedPages[pdIdx] != 0U) {
+            return false;
+        }
         if (rememberedSlot < 0) {
             ++newPtsRequired;
         } else if (static_cast<uint32_t>(rememberedSlot) >= fNextPtIdx ||
@@ -259,6 +268,7 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
         }
 
         pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
+        fPdMappedPages[pdIdx] = static_cast<uint16_t>(countInPt);
     }
 
     fMemMgr->flushCpuCache(fTableMemId);
@@ -294,14 +304,15 @@ bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
         const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        const uint32_t pageOffset = ptRel * 512U;
+        const uint32_t countInPt = ((pageCount - pageOffset) < 512U)
+                                       ? (pageCount - pageOffset) : 512U;
         if (rememberedSlot < 0) {
-            if (pd[pdIdx] != 0ULL) {
-                return false;
-            }
-            continue;
+            return false;
         }
         const uint32_t ptSlot = static_cast<uint32_t>(rememberedSlot);
         if (ptSlot >= fNextPtIdx || ptSlot >= kMaxPtPages ||
+            fPdMappedPages[pdIdx] != countInPt ||
             pd[pdIdx] == 0ULL ||
             (pd[pdIdx] & kGgttPteAddrMask) != (fPtPhys[ptSlot] & kGgttPteAddrMask)) {
             return false;
@@ -315,6 +326,7 @@ bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
             uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
             memset(pt, 0, static_cast<size_t>(kGgttPageSize));
             pd[pdIdx] = 0ULL;
+            fPdMappedPages[pdIdx] = 0;
         }
     }
 
