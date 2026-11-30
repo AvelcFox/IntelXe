@@ -96,7 +96,8 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
                                    const IntelXeMemoryManager &memMgr,
                                    uint32_t memObjId,
                                    uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || pageCount == 0) {
+    if (!fInitialized || !fMemMgr || pageCount == 0 ||
+        pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
     // Require 2 MB alignment and < 1 GB VA (single PD table)
@@ -168,7 +169,8 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
 bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
                                     const uint64_t *physAddrs,
                                     uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || !physAddrs || pageCount == 0) {
+    if (!fInitialized || !fMemMgr || !physAddrs || pageCount == 0 ||
+        pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
     static constexpr uint64_t k2Mb = 2ULL * 1024ULL * 1024ULL;
