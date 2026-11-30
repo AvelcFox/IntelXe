@@ -1301,25 +1301,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
            vertexStart:(NSUInteger)vertexStart
            vertexCount:(NSUInteger)vertexCount
          instanceCount:(NSUInteger)instanceCount {
-    uint32_t gen12Topo = 4U; // 3DPRIM_TRILIST
-    if (primitiveType == MTLPrimitiveTypeTriangleStrip) {
-        gen12Topo = 5U;
-    } else if (primitiveType == MTLPrimitiveTypeLine) {
-        gen12Topo = 2U;
-    } else if (primitiveType == MTLPrimitiveTypeLineStrip) {
-        gen12Topo = 3U;
-    } else if (primitiveType == MTLPrimitiveTypePoint) {
-        gen12Topo = 1U;
-    } else {
+    // The kernel-side RCS validator intentionally exposes one tested draw
+    // shape while the EU pipeline is being brought up: a single triangle.
+    // Reject other topologies and draw dimensions before emitting any packets.
+    if (_encodingFailed) return;
+    if (!_pipeline || primitiveType != MTLPrimitiveTypeTriangle ||
+        vertexStart != 0U || vertexCount != 3U || instanceCount != 1U) {
         [self markUnsupported];
         return;
     }
-    if (_encodingFailed || vertexCount == 0U || instanceCount == 0U) return;
-    if (!_pipeline || vertexCount > UINT32_MAX ||
-        vertexStart > UINT32_MAX || instanceCount > UINT32_MAX) {
-        [self markUnsupported];
-        return;
-    }
+    constexpr uint32_t gen12Topo = 4U; // 3DPRIM_TRILIST
 
     if (_vertexBuffer) {
         IntelXeMTLBuffer *buffer = (IntelXeMTLBuffer *)_vertexBuffer;
