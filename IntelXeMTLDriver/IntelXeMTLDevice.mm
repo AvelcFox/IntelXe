@@ -1931,6 +1931,29 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
                 // The current Gen12 path supports only mapped BGRA8 render targets.
                 _commandEncodingFailed = YES;
             }
+            uint32_t targetWidth = 1920U;
+            uint32_t targetHeight = 1080U;
+            if (descriptor && descriptor.colorAttachments[0].texture &&
+                descriptor.colorAttachments[0].texture.width <= 16384U &&
+                descriptor.colorAttachments[0].texture.height <= 16384U) {
+                targetWidth = static_cast<uint32_t>(descriptor.colorAttachments[0].texture.width);
+                targetHeight = static_cast<uint32_t>(descriptor.colorAttachments[0].texture.height);
+            }
+            const float viewportState[16] = {
+                static_cast<float>(targetWidth) * 0.5f,
+                -static_cast<float>(targetHeight) * 0.5f,
+                1.0f,
+                static_cast<float>(targetWidth) * 0.5f,
+                static_cast<float>(targetHeight) * 0.5f,
+                0.0f, 0.0f, 0.0f,
+                -1.0f, 1.0f, -1.0f, 1.0f,
+                0.0f, 0.0f, 0.0f, 1.0f
+            };
+            if (![xeDev uploadRcsStateAtOffset:
+                    (IntelXe::Gen12::kHeapDynamicStateOffset + IntelXe::Gen12::kSfClipViewportOffset)
+                    data:viewportState size:sizeof(viewportState)]) {
+                _commandEncodingFailed = YES;
+            }
             rcsBatch.emitStateBaseAddress(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset,
                                           heapVa + IntelXe::Gen12::kHeapSurfaceStateOffset,
                                           heapVa + IntelXe::Gen12::kHeapDynamicStateOffset,
