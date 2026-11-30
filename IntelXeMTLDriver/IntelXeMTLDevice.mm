@@ -218,6 +218,8 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 - (void)unlockPixelBase:(BOOL)readOnly;
 - (uint64_t)mapIntoPpgttIfNeeded;
 - (uint64_t)gpuVirtualAddress;
+- (NSUInteger)rowPitchBytes;
+- (BOOL)isBGRA8RenderTarget;
 @end
 
 static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
@@ -312,6 +314,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (uint64_t)gpuVirtualAddress {
     return [self mapIntoPpgttIfNeeded];
+}
+
+- (NSUInteger)rowPitchBytes {
+    return _bytesPerRow;
+}
+
+- (BOOL)isBGRA8RenderTarget {
+    return _desc.pixelFormat == MTLPixelFormatBGRA8Unorm ||
+           _desc.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB;
 }
 
 - (void)dealloc {
@@ -1112,11 +1123,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             if ([colorTex isKindOfClass:[IntelXeMTLTexture class]]) {
                 IntelXeMTLTexture *xeTex = (IntelXeMTLTexture *)colorTex;
                 const uint64_t texGpuVa = [xeTex mapIntoPpgttIfNeeded];
-                if (texGpuVa != 0ULL && xeTex.width > 0 && xeTex.height > 0) {
-                    const uint32_t pitch = (uint32_t)(((xeTex.width * 4U) + 63U) & ~63U);
+                const NSUInteger rowPitch = [xeTex rowPitchBytes];
+                const uint64_t minPitch = static_cast<uint64_t>(xeTex.width) * 4ULL;
+                if (texGpuVa != 0ULL && [xeTex isBGRA8RenderTarget] &&
+                    xeTex.width > 0 && xeTex.height > 0 &&
+                    rowPitch >= minPitch && rowPitch <= UINT32_MAX &&
+                    (rowPitch & 63U) == 0U &&
+                    xeTex.width <= 16384U && xeTex.height <= 16384U) {
                     IntelXe::Gen12::RenderSurfaceState rt0 =
-                        IntelXe::Gen12::buildRenderSurfaceStateBGRA8(texGpuVa, (uint32_t)xeTex.width,
-                                                                     (uint32_t)xeTex.height, pitch);
+                        IntelXe::Gen12::buildRenderSurfaceStateBGRA8(
+                            texGpuVa, static_cast<uint32_t>(xeTex.width),
+                            static_cast<uint32_t>(xeTex.height),
+                            static_cast<uint32_t>(rowPitch));
                     [xeDev uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapSurfaceStateOffset + IntelXe::Gen12::kRt0SurfaceStateOffset)
                                              data:rt0.dw
                                              size:sizeof(rt0.dw)];
