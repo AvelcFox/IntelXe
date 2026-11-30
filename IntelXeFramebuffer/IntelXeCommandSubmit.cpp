@@ -337,6 +337,16 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
         if (outResult) { *outResult = localRes; }
         return false;
     }
+    if (fGpuMayBeActive) {
+        localRes.failureReason = "gpu_not_idle";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (fPpgttTlbDirty && !invalidateGpuTlbs()) {
+        localRes.failureReason = "ppgtt_tlb_invalidate_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
     if (count > kMaxBatchRects || (count > 0 && !rects)) {
         localRes.failureReason = "invalid_batch_count";
         if (outResult) { *outResult = localRes; }
@@ -452,7 +462,11 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     lrcState[c++] = 0x22094U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x05000000U;
 
-    fMemMgr->flushCpuCache(fMemId);
+    if (!fMemMgr->flushCpuCache(fMemId)) {
+        localRes.failureReason = "context_cache_flush_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
 
     if (!IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9)) {
         localRes.failureReason = "forcewake_gt_failed";
@@ -461,19 +475,22 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     }
 
     (void)fMmio->read32(Regs::kBcs0RingHead, localRes.headBefore);
-    (void)fMmio->write32(Regs::kBcs0RingHwsPga, hwspGgtt);
-    (void)fMmio->write32(Regs::kBcs0RingModeGen7, Regs::kRingModeRunListSet);
-
+    const bool setupOk = fMmio->write32(Regs::kBcs0RingHwsPga, hwspGgtt) &&
+                         fMmio->write32(Regs::kBcs0RingModeGen7, Regs::kRingModeRunListSet);
     const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
     const uint32_t descHi = ((seq & 0x0007FFFFU) << 1) | 1U;
-
-    const bool wLo = fMmio->write32(Regs::kBcs0ExeclistSq0Lo, descLo);
-    const bool wHi = fMmio->write32(Regs::kBcs0ExeclistSq0Hi, descHi);
-    const bool wCr = fMmio->write32(Regs::kBcs0ExeclistCtrl, 0x00000001U);
-    if (wCr) {
-        fGpuMayBeActive = true;
+    const bool wLo = setupOk && fMmio->write32(Regs::kBcs0ExeclistSq0Lo, descLo);
+    const bool wHi = wLo && fMmio->write32(Regs::kBcs0ExeclistSq0Hi, descHi);
+    if (!wHi) {
+        localRes.failureReason = "bcs_context_program_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+        if (outResult) { *outResult = localRes; }
+        return false;
     }
-    localRes.submitted = (wLo && wHi && wCr);
+    // Treat a failed doorbell write as ambiguous and retain all GPU-visible memory.
+    fGpuMayBeActive = true;
+    const bool wCr = fMmio->write32(Regs::kBcs0ExeclistCtrl, 0x00000001U);
+    localRes.submitted = wCr;
 
     for (uint32_t i = 0; i < kPollTries; ++i) {
         invalidateCacheLine(scratch);
