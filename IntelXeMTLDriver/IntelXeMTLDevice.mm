@@ -265,11 +265,28 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 _bytesPerRow = IOSurfaceGetBytesPerRow(surface);
             }
         } else {
+            if (_bytesPerPixel == 0U || desc.width == 0U || desc.height == 0U ||
+                desc.width > ((SIZE_MAX - 63U) / _bytesPerPixel)) {
+                return nil;
+            }
             _bytesPerRow = ((desc.width * _bytesPerPixel) + 63U) & ~63U;
-            size_t total = _bytesPerRow * (desc.height > 0 ? desc.height : 1U) * (desc.depth > 0 ? desc.depth : 1U);
-            if (total == 0) total = 4096U;
-            _heapAllocBytes = (total + 4095U) & ~4095U;
+            const size_t depth = desc.depth > 0U ? desc.depth : 1U;
+            if (_bytesPerRow == 0U || desc.height > (SIZE_MAX / _bytesPerRow)) {
+                return nil;
+            }
+            const size_t sliceBytes = _bytesPerRow * desc.height;
+            if (depth > (SIZE_MAX / sliceBytes)) {
+                return nil;
+            }
+            const size_t total = sliceBytes * depth;
+            if (total == 0U || total > (16U * 1024U * 1024U) ||
+                total > (SIZE_MAX - 4095U)) {
+                return nil;
+            }
+            _heapAllocBytes = (total + 4095U) & ~static_cast<size_t>(4095U);
             if (posix_memalign(&_heapPixels, 4096U, _heapAllocBytes) != 0) {
+                _heapPixels = nullptr;
+                _heapAllocBytes = 0U;
                 return nil;
             }
             memset(_heapPixels, 0, total);
