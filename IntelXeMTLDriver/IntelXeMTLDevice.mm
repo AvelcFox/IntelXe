@@ -1981,7 +1981,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         if (registered) [weakSelf endEncoder];
     };
     enc.commandFailure = ^{
-        _commandEncodingFailed = YES;
+        if (weakSelf) weakSelf->_commandEncodingFailed = YES;
     };
     return enc;
 }
