@@ -275,7 +275,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (self) {
         if (!desc || desc.storageMode != MTLStorageModeShared ||
             desc.textureType != MTLTextureType2D || desc.mipmapLevelCount != 1U ||
-            desc.sampleCount != 1U) {
+            desc.sampleCount != 1U || desc.width == 0U || desc.height == 0U ||
+            desc.width > (SIZE_MAX / bytesPerPixelForFormat(desc.pixelFormat))) {
             return nil;
         }
         _device = device;
@@ -284,12 +285,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _bytesPerPixel = bytesPerPixelForFormat(desc.pixelFormat);
         if (_bytesPerPixel == 0U) return nil;
         if (surface) {
+            const size_t planeCount = IOSurfaceGetPlaneCount(surface);
+            if ((planeCount > 0U && plane >= planeCount) ||
+                (planeCount == 0U && plane != 0U)) return nil;
             CFRetain(surface);
             _iosurface = surface;
             _bytesPerRow = IOSurfaceGetBytesPerRowOfPlane(surface, plane);
             if (_bytesPerRow == 0) {
                 _bytesPerRow = IOSurfaceGetBytesPerRow(surface);
             }
+            if (_bytesPerRow < desc.width * _bytesPerPixel) return nil;
         } else {
             if (_bytesPerPixel == 0U || desc.width == 0U || desc.height == 0U ||
                 desc.width > ((SIZE_MAX - 63U) / _bytesPerPixel)) {
