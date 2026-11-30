@@ -18,12 +18,34 @@ constexpr uint32_t k3DStateVfTopology       = 0x784B0000U;
 constexpr uint32_t k3DStateVertexBuffers    = 0x78080003U;
 constexpr uint32_t k3DStateVertexElements   = 0x78090001U;
 constexpr uint32_t k3DStateVs               = 0x78100007U;
+constexpr uint32_t k3DStateClip             = 0x78120002U;
 constexpr uint32_t k3DStateSf               = 0x78130002U;
 constexpr uint32_t k3DStateSbe              = 0x781F0004U;
 constexpr uint32_t k3DStateWm               = 0x78140000U;
 constexpr uint32_t k3DStatePs               = 0x7820000BU;
+constexpr uint32_t k3DStateViewportSfClip   = 0x78210000U;
+constexpr uint32_t k3DStateBlendPointers    = 0x78240000U;
+constexpr uint32_t k3DStateBindingTablePs   = 0x782A0000U;
+constexpr uint32_t k3DStateUrbVs            = 0x78300000U;
+constexpr uint32_t k3DStateUrbHs            = 0x78310000U;
+constexpr uint32_t k3DStateUrbDs            = 0x78320000U;
+constexpr uint32_t k3DStateUrbGs            = 0x78330000U;
+constexpr uint32_t k3DStateDepthBuffer      = 0x78050006U;
 constexpr uint32_t k3DStateRaster           = 0x78500003U;
 constexpr uint32_t k3DPrimitive             = 0x7B000005U;
+
+// Stage M: Fixed 64 KB 48-bit PPGTT 3D State & EU ISA Heap sub-region offsets
+constexpr uint32_t kHeapSurfaceStateOffset     = 0x0000U; // 16 KB: Binding table + RENDER_SURFACE_STATE
+constexpr uint32_t kHeapDynamicStateOffset     = 0x4000U; // 16 KB: SF_CLIP_VIEWPORT + BLEND_STATE
+constexpr uint32_t kHeapInstructionOffset      = 0x8000U; // 16 KB: Gen12 EU ISA binaries (VS/PS)
+constexpr uint32_t kHeapGeneralStateOffset     = 0xC000U; // 16 KB: Vertex buffers & constants
+constexpr uint32_t kBindingTableOffset         = 0x0000U;
+constexpr uint32_t kRt0SurfaceStateOffset      = 0x0040U;
+constexpr uint32_t kSfClipViewportOffset       = 0x0000U;
+constexpr uint32_t kBlendStateOffset           = 0x0040U;
+constexpr uint32_t kVsKernelOffset             = 0x0000U;
+constexpr uint32_t kPsSolidKernelOffset        = 0x0100U;
+constexpr uint32_t kPsCompositeKernelOffset    = 0x0200U;
 
 // Gen12 Blitter (BCS0) opcodes
 constexpr uint32_t kXyFastColorBlt          = (2U << 29) | (0x44U << 22) | (16U - 2U);
@@ -57,6 +79,9 @@ public:
     void emitPipeControlFlush(uint64_t writeGpuVa = 0, uint32_t immediateVal = 0);
     void emitStateBaseAddress(uint64_t generalBase, uint64_t surfaceBase,
                               uint64_t dynamicBase, uint64_t instructionBase);
+    void emitUrbDefaultPartitioning();
+    void emitStatePointers(uint32_t sfClipViewportOff, uint32_t blendStateOff, uint32_t psBindingTableOff);
+    void emitNullDepthBuffer();
     void emitViewportAndRasterDefaults(uint32_t width, uint32_t height);
     void emitDrawPrimitive(uint32_t vertexCount, uint32_t instanceCount,
                            uint32_t startVertex, uint32_t topology);

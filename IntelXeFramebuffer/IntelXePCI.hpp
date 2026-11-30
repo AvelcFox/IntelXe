@@ -48,9 +48,14 @@ public:
 
     bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit = false);
     bool submitUserRcsBatch(const uint32_t *dwords, uint32_t count);
+    bool uploadUserRcsState(uint32_t byteOffset, const void *data, uint32_t byteSize);
     bool setScanoutVisible(bool showGpuSurface);
     uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
     uint64_t completedRcsSubmits() const { return fBcsCtx.completedRcsSubmits(); }
+    uint64_t rcsStateHeapPpgttVa() const { return fBcsCtx.rcsStateHeapPpgttVa(); }
+    uint32_t rcsStateHeapSize() const { return fBcsCtx.rcsStateHeapSize(); }
+    uint64_t frontFbPpgttVa() const { return fBcsCtx.frontFbPpgttVa(); }
+    uint64_t backFbPpgttVa() const { return fBcsCtx.backFbPpgttVa(); }
 
 private:
     IOPCIDevice *fPciDevice = nullptr;

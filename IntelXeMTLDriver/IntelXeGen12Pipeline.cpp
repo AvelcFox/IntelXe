@@ -31,19 +31,67 @@ void Gen12BatchBuilder::emitStateBaseAddress(uint64_t generalBase, uint64_t surf
     emit64(dynamicBase | 1ULL);     // DW6-7: Dynamic State Base
     emit64(0ULL);                   // DW8-9: Indirect Object Base
     emit64(instructionBase | 1ULL); // DW10-11: Instruction Base
-    emit(0xFFFFF001U);              // DW12: General State Buffer Size
-    emit(0xFFFFF001U);              // DW13: Dynamic State Buffer Size
+    emit(0x00004001U);              // DW12: General State Buffer Size (4 pages + ModifyEnable)
+    emit(0x00004001U);              // DW13: Dynamic State Buffer Size (4 pages + ModifyEnable)
     emit(0x00000001U);              // DW14: Indirect Object Buffer Size
-    emit(0xFFFFF001U);              // DW15: Instruction Buffer Size
+    emit(0x00004001U);              // DW15: Instruction Buffer Size (4 pages + ModifyEnable)
     emit64(0ULL);                   // DW16-17: Bindless Surface State Base
     emit(0U);                       // DW18: Bindless Surface State Size
     emit64(0ULL);                   // DW19-20: Bindless Sampler State Base
     emit(0U);                       // DW21: Bindless Sampler State Size
 }
 
+void Gen12BatchBuilder::emitUrbDefaultPartitioning() {
+    // Tiger Lake Gen12 URB partitioning: VS gets 64 entries @ 128 B starting at 16 KB
+    emit(k3DStateUrbVs);
+    emit((2U << 25) | (1U << 16) | 64U);
+    emit(k3DStateUrbHs);
+    emit(4U << 25);
+    emit(k3DStateUrbDs);
+    emit(4U << 25);
+    emit(k3DStateUrbGs);
+    emit(4U << 25);
+}
+
+void Gen12BatchBuilder::emitStatePointers(uint32_t sfClipViewportOff,
+                                          uint32_t blendStateOff,
+                                          uint32_t psBindingTableOff) {
+    emit(k3DStateViewportSfClip);
+    emit(sfClipViewportOff & 0xFFFFFFC0U);
+
+    emit(k3DStateBlendPointers);
+    emit((blendStateOff & 0xFFFFFFC0U) | 1U);
+
+    emit(k3DStateBindingTablePs);
+    emit(psBindingTableOff & 0x0000FFE0U);
+}
+
+void Gen12BatchBuilder::emitNullDepthBuffer() {
+    emit(k3DStateDepthBuffer);
+    emit(7U << 29); // SURFTYPE_NULL
+    emit(0U);
+    emit(0U);
+    emit(0U);
+    emit(0U);
+    emit(0U);
+    emit(0U);
+}
+
 void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t height) {
     (void)width;
     (void)height;
+    // 3DSTATE_CLIP: ClipEnable=1, APIMode=D3D/Metal [0..1]
+    emit(k3DStateClip);
+    emit(0x00000000U);
+    emit(1U << 31);
+    emit(0x00000000U);
+
+    // 3DSTATE_SF: ViewportTransformEnable=1
+    emit(k3DStateSf);
+    emit(1U << 12);
+    emit(0x00000000U);
+    emit(0x00000000U);
+
     // 3DSTATE_RASTER: FrontWinding=CCW, CullMode=None, FillMode=Solid
     emit(k3DStateRaster);
     emit(0x00000000U);

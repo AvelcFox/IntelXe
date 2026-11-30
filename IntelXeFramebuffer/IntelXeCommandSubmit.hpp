@@ -59,9 +59,12 @@ public:
     static constexpr uint32_t kRcsMagic0      = 0x3D3D0001U;
     static constexpr uint32_t kRcsMagic1      = 0x3D3D3D3DU;
     static constexpr uint32_t kPollTries      = 500U;
-    static constexpr uint64_t kFbPpgttVa      = 0x0000000008000000ULL; // Front FB: 128 MB
-    static constexpr uint64_t kBackFbPpgttVa  = 0x0000000009000000ULL; // Back FB:  144 MB
-    static constexpr uint32_t kRingPages      = 4U;  // 16 KB Ring Buffer
+    static constexpr uint64_t kFbPpgttVa           = 0x0000000008000000ULL; // Front FB: 128 MB
+    static constexpr uint64_t kBackFbPpgttVa       = 0x0000000009000000ULL; // Back FB:  144 MB
+    static constexpr uint64_t kRcsStateHeapPpgttVa = 0x0000000003000000ULL; // Stage M: 48 MB (64 KB 3D State & EU ISA Heap)
+    static constexpr uint32_t kRcsStateHeapPages   = 16U;                   // 64 KB
+    static constexpr uint32_t kRcsStateHeapBytes   = kRcsStateHeapPages * 4096U;
+    static constexpr uint32_t kRingPages           = 4U;  // 16 KB Ring Buffer
     static constexpr uint32_t kMaxBatchRects  = 500U;
     static constexpr uint32_t kContextPages   = 1U + kRingPages + 1U + 2U + 2U; // HWSP + 4*Ring + Scratch + 2*BCS_LRCA + 2*RCS_LRCA = 10 pages
 
@@ -101,7 +104,15 @@ public:
     bool submitRcsBatch(const uint32_t *dwords, uint32_t dwordCount,
                         RcsSubmitResult *outResult = nullptr);
 
+    // Stage M.1: Uploads 3D state tables (RENDER_SURFACE_STATE, SF_CLIP_VIEWPORT, BLEND_STATE)
+    // and Gen12 EU ISA binaries into the 64 KB 48-bit PPGTT State Heap at kRcsStateHeapPpgttVa.
+    bool uploadRcsStateHeap(uint32_t byteOffset, const void *data, uint32_t byteSize);
+
     uint64_t completedRcsSubmits() const { return fRcsSubmitSeq; }
+    uint64_t rcsStateHeapPpgttVa() const { return fRcsHeapMemId != 0 ? kRcsStateHeapPpgttVa : 0ULL; }
+    uint32_t rcsStateHeapSize() const { return fRcsHeapMemId != 0 ? kRcsStateHeapBytes : 0U; }
+    uint64_t frontFbPpgttVa() const { return fInitialized ? kFbPpgttVa : 0ULL; }
+    uint64_t backFbPpgttVa() const { return fDoubleBuffered ? kBackFbPpgttVa : 0ULL; }
 
 private:
     IMmioAccessor        *fMmio            = nullptr;
@@ -109,6 +120,7 @@ private:
     IntelXeMemoryManager *fMemMgr          = nullptr;
     IntelXePPGTT          fPpgtt {};
     uint32_t              fMemId           = 0;
+    uint32_t              fRcsHeapMemId    = 0;
     uint32_t              fGgttBaseEntry   = 0;
     uint32_t              fFrontGgttOffset = 0;
     uint32_t              fBackMemId       = 0;

@@ -104,6 +104,33 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             return fProvider->submitUserRcsBatch(dwords, dwordCount) ? kIOReturnSuccess : kIOReturnError;
         }
 
+        case kIntelXeSelectorUploadRcsState: {
+            if (!arguments->scalarInput || arguments->scalarInputCount < 1U ||
+                !arguments->structureInput || arguments->structureInputSize == 0 ||
+                arguments->structureInputSize > 4096U) {
+                return kIOReturnBadArgument;
+            }
+            const uint64_t rawOffset = arguments->scalarInput[0];
+            if (rawOffset > IntelXe::IntelXeCommandSubmit::kRcsStateHeapBytes) {
+                return kIOReturnBadArgument;
+            }
+            return fProvider->uploadUserRcsState(static_cast<uint32_t>(rawOffset),
+                                                 arguments->structureInput,
+                                                 static_cast<uint32_t>(arguments->structureInputSize))
+                ? kIOReturnSuccess : kIOReturnError;
+        }
+
+        case kIntelXeSelectorGetRcsHeapInfo: {
+            if (!arguments->scalarOutput || arguments->scalarOutputCount < 4U) {
+                return kIOReturnBadArgument;
+            }
+            arguments->scalarOutput[0] = fProvider->rcsStateHeapPpgttVa();
+            arguments->scalarOutput[1] = fProvider->rcsStateHeapSize();
+            arguments->scalarOutput[2] = fProvider->frontFbPpgttVa();
+            arguments->scalarOutput[3] = fProvider->backFbPpgttVa();
+            return kIOReturnSuccess;
+        }
+
         default:
             return kIOReturnUnsupported;
     }

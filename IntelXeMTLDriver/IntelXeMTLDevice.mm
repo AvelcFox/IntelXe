@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "IntelXeGen12Pipeline.hpp"
+#include "IntelXeGen12Isa.hpp"
 #include "IntelXeShaderCompiler.hpp"
 
 // Direct bridge to live IntelXeUserClient on IntelXePCI (BCS0/RCS0 Execlists)
@@ -22,6 +23,8 @@ struct XeBlitRectWire {
 constexpr uint32_t kXeSelectorSubmitBlitBatch = 0;
 constexpr uint32_t kXeSelectorGetInfo         = 1;
 constexpr uint32_t kXeSelectorSubmitRcsBatch  = 4;
+constexpr uint32_t kXeSelectorUploadRcsState  = 5;
+constexpr uint32_t kXeSelectorGetRcsHeapInfo  = 6;
 } // namespace
 
 // ============================================================================
@@ -715,9 +718,19 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @interface IntelXeMTLDevice : MTLIOAccelDevice <MTLDevice> {
     io_connect_t _xeUserClient;
     uint64_t _hwSubmittedBatches;
+    uint64_t _rcsStateHeapVa;
+    uint32_t _rcsStateHeapSize;
+    uint64_t _frontFbVa;
+    uint64_t _backFbVa;
+    BOOL _rcsStateUploaded;
 }
 - (BOOL)submitHardwareBlitRects:(const XeBlitRectWire *)rects count:(uint32_t)count;
 - (BOOL)submitHardwareRcsBatch:(const uint32_t *)dwords count:(uint32_t)count;
+- (BOOL)uploadRcsStateAtOffset:(uint32_t)offset data:(const void *)data size:(uint32_t)size;
+- (void)ensureRcs3DStateHeapInitialized;
+- (uint64_t)rcsStateHeapPpgttVa;
+- (uint32_t)rcsStateHeapSize;
+- (BOOL)rcsStateHeapUploaded;
 - (uint64_t)hardwareCompletedSubmits;
 - (uint64_t)hardwareCompletedRcsSubmits;
 @end
@@ -833,9 +846,25 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         XeBlitRectWire rect {0U, 0U, 16U, 16U, ((uint32_t)r << 16) | ((uint32_t)g << 8) | b};
         [self appendHardwareBlitRect:rect];
     }
-    // Queue real Gen12 3D PIPELINE_SELECT + 3DSTATE_RASTER + 3DSTATE_WM batch for live RCS0 execution
+    // Queue real Gen12 3D pipeline state batch for live RCS0 execution
     IntelXe::Gen12::Gen12BatchBuilder rcsBatch;
     rcsBatch.emitPipelineSelect3D();
+    if ([_device isKindOfClass:[IntelXeMTLDevice class]]) {
+        IntelXeMTLDevice *xeDev = (IntelXeMTLDevice *)_device;
+        [xeDev ensureRcs3DStateHeapInitialized];
+        const uint64_t heapVa = [xeDev rcsStateHeapPpgttVa];
+        if (heapVa != 0ULL && [xeDev rcsStateHeapUploaded]) {
+            rcsBatch.emitStateBaseAddress(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset,
+                                          heapVa + IntelXe::Gen12::kHeapSurfaceStateOffset,
+                                          heapVa + IntelXe::Gen12::kHeapDynamicStateOffset,
+                                          heapVa + IntelXe::Gen12::kHeapInstructionOffset);
+            rcsBatch.emitUrbDefaultPartitioning();
+            rcsBatch.emitStatePointers(IntelXe::Gen12::kSfClipViewportOffset,
+                                       IntelXe::Gen12::kBlendStateOffset,
+                                       IntelXe::Gen12::kBindingTableOffset);
+            rcsBatch.emitNullDepthBuffer();
+        }
+    }
     rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
     [self appendRcsBatchDwords:rcsBatch.data() count:rcsBatch.dwordCount()];
     return enc;
@@ -941,6 +970,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (self) {
         _xeUserClient = IO_OBJECT_NULL;
         _hwSubmittedBatches = 0;
+        _rcsStateHeapVa = 0;
+        _rcsStateHeapSize = 0;
+        _frontFbVa = 0;
+        _backFbVa = 0;
+        _rcsStateUploaded = NO;
         io_service_t pciSvc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IntelXePCI"));
         if (pciSvc != IO_OBJECT_NULL) {
             kern_return_t kr = IOServiceOpen(pciSvc, mach_task_self(), 0, &_xeUserClient);
@@ -949,8 +983,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 _xeUserClient = IO_OBJECT_NULL;
             }
         }
-        os_log(OS_LOG_DEFAULT, "[IntelXeMTL] IntelXeMTLDevice initialized (port=0x%x, regID=0x%llx, hwUC=0x%x)",
-               acceleratorPort, (unsigned long long)[self registryID], _xeUserClient);
+        [self ensureRcs3DStateHeapInitialized];
+        os_log(OS_LOG_DEFAULT, "[IntelXeMTL] IntelXeMTLDevice initialized (port=0x%x, regID=0x%llx, hwUC=0x%x, heapVa=0x%llx, uploaded=%d)",
+               acceleratorPort, (unsigned long long)[self registryID], _xeUserClient,
+               (unsigned long long)_rcsStateHeapVa, (int)_rcsStateUploaded);
     }
     return self;
 }
@@ -991,6 +1027,95 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     return NO;
 }
+
+- (BOOL)uploadRcsStateAtOffset:(uint32_t)offset data:(const void *)data size:(uint32_t)size {
+    if (_xeUserClient == IO_OBJECT_NULL || !data || size == 0 || size > 4096U) {
+        return NO;
+    }
+    uint64_t scalarIn = offset;
+    kern_return_t kr = IOConnectCallMethod(
+        _xeUserClient, kXeSelectorUploadRcsState,
+        &scalarIn, 1U,
+        data, size,
+        nullptr, nullptr,
+        nullptr, nullptr);
+    return (kr == KERN_SUCCESS);
+}
+
+- (void)ensureRcs3DStateHeapInitialized {
+    if (_rcsStateUploaded || _xeUserClient == IO_OBJECT_NULL) {
+        return;
+    }
+    uint64_t out[4] = {};
+    uint32_t outCnt = 4;
+    if (IOConnectCallScalarMethod(_xeUserClient, kXeSelectorGetRcsHeapInfo,
+                                  nullptr, 0, out, &outCnt) != KERN_SUCCESS || outCnt < 4) {
+        return;
+    }
+    _rcsStateHeapVa   = out[0];
+    _rcsStateHeapSize = (uint32_t)out[1];
+    _frontFbVa        = out[2];
+    _backFbVa         = out[3];
+    if (_rcsStateHeapVa == 0ULL || _rcsStateHeapSize < 0x10000U || _frontFbVa == 0ULL) {
+        return;
+    }
+
+    // 1) Binding Table (entry 0 -> RT0 RENDER_SURFACE_STATE at +0x0040)
+    uint32_t bindingTable[8] = { IntelXe::Gen12::kRt0SurfaceStateOffset };
+    BOOL ok = [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapSurfaceStateOffset + IntelXe::Gen12::kBindingTableOffset)
+                                      data:bindingTable
+                                      size:sizeof(bindingTable)];
+
+    // 2) RT0 RENDER_SURFACE_STATE (1920x1080 BGRA8 pointing to 48-bit PPGTT Front FB)
+    IntelXe::Gen12::RenderSurfaceState rt0 =
+        IntelXe::Gen12::buildRenderSurfaceStateBGRA8(_frontFbVa, 1920U, 1080U, 1920U * 4U);
+    ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapSurfaceStateOffset + IntelXe::Gen12::kRt0SurfaceStateOffset)
+                                       data:rt0.dw
+                                       size:sizeof(rt0.dw)];
+
+    // 3) SF_CLIP_VIEWPORT (16 floats, 64 bytes: 1920x1080 Metal NDC -> screen)
+    float viewport[16] = {
+        960.0f, -540.0f, 1.0f, 960.0f,
+        540.0f, 0.0f, 0.0f, 0.0f,
+        -1.0f, 1.0f, -1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapDynamicStateOffset + IntelXe::Gen12::kSfClipViewportOffset)
+                                       data:viewport
+                                       size:sizeof(viewport)];
+
+    // 4) BLEND_STATE (16 bytes: header + RT0 src-over alpha blend disabled by default)
+    uint32_t blendState[4] = { 0U, 0U, 0U, 0U };
+    ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapDynamicStateOffset + IntelXe::Gen12::kBlendStateOffset)
+                                       data:blendState
+                                       size:sizeof(blendState)];
+
+    // 5) Gen12 EU ISA binaries into Instruction Heap (+0x8000)
+    auto vsIsa = IntelXe::Gen12::assembleGen12PassThroughVs();
+    auto psSolidIsa = IntelXe::Gen12::assembleGen12SolidColorPs();
+    auto psCompIsa = IntelXe::Gen12::assembleGen12TexturedCompositePs();
+    if (!vsIsa.empty()) {
+        ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapInstructionOffset + IntelXe::Gen12::kVsKernelOffset)
+                                           data:vsIsa.data()
+                                           size:(uint32_t)(vsIsa.size() * sizeof(uint32_t))];
+    }
+    if (!psSolidIsa.empty()) {
+        ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapInstructionOffset + IntelXe::Gen12::kPsSolidKernelOffset)
+                                           data:psSolidIsa.data()
+                                           size:(uint32_t)(psSolidIsa.size() * sizeof(uint32_t))];
+    }
+    if (!psCompIsa.empty()) {
+        ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapInstructionOffset + IntelXe::Gen12::kPsCompositeKernelOffset)
+                                           data:psCompIsa.data()
+                                           size:(uint32_t)(psCompIsa.size() * sizeof(uint32_t))];
+    }
+
+    _rcsStateUploaded = ok;
+}
+
+- (uint64_t)rcsStateHeapPpgttVa { return _rcsStateHeapVa; }
+- (uint32_t)rcsStateHeapSize { return _rcsStateHeapSize; }
+- (BOOL)rcsStateHeapUploaded { return _rcsStateUploaded; }
 
 - (uint64_t)hardwareCompletedSubmits {
     if (_xeUserClient == IO_OBJECT_NULL) {

@@ -52,17 +52,43 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
         return false;
     }
 
+    // Stage M.1: Allocate and map 64 KB 48-bit PPGTT 3D State & Instruction Heap (optional non-fatal fallback if OOM)
+    uint32_t rcsHeapMemId = 0;
+    if (memMgr->allocate(kRcsStateHeapBytes, kGgttPageSize,
+                         MemoryUsage::CommandBuffer,
+                         MemFlags::CpuVisible | MemFlags::GpuVisible,
+                         rcsHeapMemId)) {
+        const GpuMemoryObject *heapObj = memMgr->getObject(rcsHeapMemId);
+        if (heapObj && heapObj->cpuVirtAddr &&
+            fPpgtt.mapMemoryObject(kRcsStateHeapPpgttVa, *memMgr, rcsHeapMemId, kRcsStateHeapPages)) {
+            memset(heapObj->cpuVirtAddr, 0, kRcsStateHeapBytes);
+            memMgr->flushCpuCache(rcsHeapMemId);
+        } else {
+            memMgr->release(rcsHeapMemId);
+            rcsHeapMemId = 0;
+        }
+    }
+
+    auto releaseRcsHeap = [&]() {
+        if (rcsHeapMemId != 0) {
+            memMgr->release(rcsHeapMemId);
+            rcsHeapMemId = 0;
+        }
+    };
+
     uint32_t memId = 0;
     if (!memMgr->allocate(static_cast<uint64_t>(kContextPages) * kGgttPageSize, kGgttPageSize,
                           MemoryUsage::CommandBuffer,
                           MemFlags::CpuVisible | MemFlags::GpuVisible,
                           memId)) {
+        releaseRcsHeap();
         fPpgtt.shutdown();
         return false;
     }
     const GpuMemoryObject *obj = memMgr->getObject(memId);
     if (!obj || !obj->cpuVirtAddr) {
         memMgr->release(memId);
+        releaseRcsHeap();
         fPpgtt.shutdown();
         return false;
     }
@@ -97,6 +123,7 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
         if (!ggttBackend->readPte(ggttBaseEntry + i, existingPte) ||
             !isSafeToClaimPte(existingPte, ggttBaseEntry + i)) {
             memMgr->release(memId);
+            releaseRcsHeap();
             fPpgtt.shutdown();
             return false;
         }
@@ -112,6 +139,7 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
                 memMgr->abandonAndPinAll();
             } else {
                 memMgr->release(memId);
+                releaseRcsHeap();
             }
             fPpgtt.shutdown();
             return false;
@@ -187,6 +215,7 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
                 memMgr->release(backMemId);
             }
             memMgr->release(memId);
+            releaseRcsHeap();
         }
         fPpgtt.shutdown();
         return false;
@@ -203,6 +232,7 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
     fGgtt            = ggttBackend;
     fMemMgr          = memMgr;
     fMemId           = memId;
+    fRcsHeapMemId    = rcsHeapMemId;
     fGgttBaseEntry   = ggttBaseEntry;
     fFrontGgttOffset = frontGgttOffset;
     fFbMemObjId      = fbMemObjId;
@@ -251,6 +281,9 @@ void IntelXeCommandSubmit::shutdown() {
             if (fBackMemId != 0) {
                 fMemMgr->release(fBackMemId);
             }
+            if (fRcsHeapMemId != 0) {
+                fMemMgr->release(fRcsHeapMemId);
+            }
             if (fMemId != 0) {
                 fMemMgr->release(fMemId);
             }
@@ -261,6 +294,7 @@ void IntelXeCommandSubmit::shutdown() {
     fGgtt            = nullptr;
     fMemMgr          = nullptr;
     fMemId           = 0;
+    fRcsHeapMemId    = 0;
     fGgttBaseEntry   = 0;
     fFrontGgttOffset = 0;
     fBackMemId       = 0;
@@ -775,6 +809,22 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     }
     if (outResult) { *outResult = localRes; }
     return localRes.fenceOk;
+}
+
+bool IntelXeCommandSubmit::uploadRcsStateHeap(uint32_t byteOffset, const void *data, uint32_t byteSize) {
+    if (!fInitialized || !fMemMgr || fRcsHeapMemId == 0 || !data || byteSize == 0) {
+        return false;
+    }
+    if (byteOffset > kRcsStateHeapBytes || byteSize > (kRcsStateHeapBytes - byteOffset)) {
+        return false;
+    }
+    const GpuMemoryObject *obj = fMemMgr->getObject(fRcsHeapMemId);
+    if (!obj || !obj->cpuVirtAddr) {
+        return false;
+    }
+    memcpy(static_cast<uint8_t *>(obj->cpuVirtAddr) + byteOffset, data, byteSize);
+    fMemMgr->flushCpuCache(fRcsHeapMemId);
+    return true;
 }
 
 } // namespace IntelXe

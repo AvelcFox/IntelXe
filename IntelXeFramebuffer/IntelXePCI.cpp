@@ -373,6 +373,13 @@ bool IntelXePCI::submitUserRcsBatch(const uint32_t *dwords, uint32_t count) {
     return fBcsCtx.submitRcsBatch(dwords, count, nullptr);
 }
 
+bool IntelXePCI::uploadUserRcsState(uint32_t byteOffset, const void *data, uint32_t byteSize) {
+    if (!fBcsCtx.isInitialized() || !data || byteSize == 0) {
+        return false;
+    }
+    return fBcsCtx.uploadRcsStateHeap(byteOffset, data, byteSize);
+}
+
 bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {
     if (!fGopScanoutActive || !fMmio.isWritable()) {
         return false;
