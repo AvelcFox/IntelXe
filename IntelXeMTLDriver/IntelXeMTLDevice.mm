@@ -1371,6 +1371,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     BOOL _commandEncodingFailed;
     BOOL _hasCpuFallback;
     BOOL _hasGpuRenderDraw;
+    NSUInteger _renderEncoderCount;
 }
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
@@ -1378,6 +1379,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation;
 - (void)markGpuRenderDraw;
+- (void)registerRenderEncoder;
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -1458,7 +1460,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation {
     if (!operation) return;
     _hasCpuFallback = YES;
-    if (_hasGpuRenderDraw || _postSubmitOperations.count >= 64U) {
+    if (_hasGpuRenderDraw || _renderEncoderCount != 1U ||
+        _postSubmitOperations.count >= 64U) {
         _commandEncodingFailed = YES;
         return;
     }
@@ -1467,6 +1470,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (void)markGpuRenderDraw {
     _hasGpuRenderDraw = YES;
+    if (_hasCpuFallback) _commandEncodingFailed = YES;
+}
+
+- (void)registerRenderEncoder {
+    ++_renderEncoderCount;
     if (_hasCpuFallback) _commandEncodingFailed = YES;
 }
 
@@ -1543,6 +1551,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)waitUntilCompleted {}
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
+    [self registerRenderEncoder];
     IntelXeMTLRenderCommandEncoder *enc =
         [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device
                                                    descriptor:descriptor
