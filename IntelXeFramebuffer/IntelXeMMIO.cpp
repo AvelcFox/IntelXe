@@ -315,7 +315,7 @@ bool IntelXeMMIO::write32(uint32_t offset, uint32_t value) {
     if (static_cast<uint64_t>(offset) + sizeof(uint32_t) > fMmioLimit) {
         return false;
     }
-    if (!isAllowedHardwareScanoutReg(offset)) {
+    if (!isAllowedHardwareWriteReg(offset)) {
         XE_MMIO_LOG("write32(0x%06x) rejected: outside hardware write allowlist", offset);
         return false;
     }
