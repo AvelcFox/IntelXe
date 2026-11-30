@@ -4,6 +4,7 @@
 #import <IOSurface/IOSurface.h>
 #import <objc/runtime.h>
 #import <os/log.h>
+#import <dispatch/dispatch.h>
 #include <cstdlib>
 #include <cstring>
 
@@ -1766,35 +1767,39 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                              error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
-    const auto fail = ^id<MTLRenderPipelineState>(NSInteger code, NSString *message) {
-        if (error) {
-            *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline"
-                                         code:code
-                                     userInfo:@{NSLocalizedDescriptionKey: message}];
-        }
-        return nil;
-    };
     if (!descriptor || !descriptor.vertexFunction || !descriptor.fragmentFunction) {
-        return fail(1, @"IntelXe requires both a vertex and fragment function.");
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:1
+            userInfo:@{NSLocalizedDescriptionKey: @"IntelXe requires both a vertex and fragment function."}];
+        return nil;
     }
     if (descriptor.vertexFunction.functionType != MTLFunctionTypeVertex ||
         descriptor.fragmentFunction.functionType != MTLFunctionTypeFragment) {
-        return fail(2, @"The supplied Metal functions do not match the required shader stages.");
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:2
+            userInfo:@{NSLocalizedDescriptionKey: @"The supplied Metal functions do not match the required shader stages."}];
+        return nil;
     }
     if (descriptor.sampleCount != 1U) {
-        return fail(3, @"Multisample render pipelines are not supported.");
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:3
+            userInfo:@{NSLocalizedDescriptionKey: @"Multisample render pipelines are not supported."}];
+        return nil;
     }
     if (descriptor.colorAttachments[0].pixelFormat != MTLPixelFormatBGRA8Unorm) {
-        return fail(4, @"The current Gen12 render path supports BGRA8Unorm color attachments only.");
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:4
+            userInfo:@{NSLocalizedDescriptionKey: @"The current Gen12 render path supports BGRA8Unorm color attachments only."}];
+        return nil;
     }
     if (descriptor.colorAttachments[0].blendingEnabled ||
         descriptor.depthAttachmentPixelFormat != MTLPixelFormatInvalid ||
         descriptor.stencilAttachmentPixelFormat != MTLPixelFormatInvalid ||
         descriptor.alphaToCoverageEnabled || descriptor.alphaToOneEnabled) {
-        return fail(5, @"Blending, depth/stencil attachments, and alpha-to-coverage are not implemented.");
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:5
+            userInfo:@{NSLocalizedDescriptionKey: @"Blending, depth/stencil attachments, and alpha-to-coverage are not implemented."}];
+        return nil;
     }
     if (descriptor.vertexDescriptor != nil) {
-        return fail(6, @"Custom vertex descriptors are not implemented; the current path accepts float4 position data.");
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:6
+            userInfo:@{NSLocalizedDescriptionKey: @"Custom vertex descriptors are not implemented; the current path accepts float4 position data."}];
+        return nil;
     }
 
     IntelXeMTLRenderPipelineState *pso = [IntelXeMTLRenderPipelineState new];
@@ -1849,7 +1854,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (error) *error = nil;
     const void *bytes = nullptr;
     size_t length = 0U;
-    dispatch_data_t mapped = data ? dispatch_data_create_map(data, &bytes, &length) : nil;
+    dispatch_data_t mapped = data ? dispatch_data_create_map(data, &bytes, &length) : nullptr;
     NSData *nsData = (mapped && bytes && length > 0U)
         ? [NSData dataWithBytes:bytes length:length] : nil;
     IntelXeMTLLibrary *lib = [self libraryFromNSData:nsData label:@"IntelXeDataLibrary"];
