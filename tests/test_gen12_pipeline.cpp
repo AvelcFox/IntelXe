@@ -35,10 +35,14 @@ static void testStateCommandLengths() {
     batch.emitStateBaseAddress(0x100000ULL, 0x200000ULL, 0x300000ULL, 0x400000ULL);
     assert(batch.dwordCount() == 22U);
     assert(batch.data()[0] == kStateBaseAddress);
-    assert(batch.data()[1] == 0x00100001U);
-    assert(batch.data()[4] == 0x00200001U);
-    assert(batch.data()[6] == 0x00300001U);
-    assert(batch.data()[10] == 0x00400001U);
+    assert(batch.data()[1] == 0x00100011U);
+    assert(batch.data()[3] == 0x00010000U);
+    assert(batch.data()[4] == 0x00200011U);
+    assert(batch.data()[6] == 0x00300011U);
+    assert(batch.data()[8] == 0x00000011U);
+    assert(batch.data()[10] == 0x00400011U);
+    assert(batch.data()[18] == 0U);
+    assert(batch.data()[21] == 0U);
 
     batch.clear();
     batch.emitViewportAndRasterDefaults(1920U, 1080U);
