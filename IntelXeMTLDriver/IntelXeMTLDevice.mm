@@ -1112,20 +1112,21 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 }
 
-- (void)compositeTexture:(IntelXeMTLTexture *)src
+- (BOOL)compositeTexture:(IntelXeMTLTexture *)src
                   intoTarget:(IntelXeMTLTexture *)dst
                       sampler:(IntelXeMTLSamplerState *)sampler
                      viewport:(MTLViewport)viewport
                alphaComposite:(BOOL)alphaComposite {
 
-    if (!src || !dst || [src aliasesTexture:dst]) return;
+    if (!src || !dst || [src aliasesTexture:dst]) return NO;
     NSUInteger dstBpr = 0, dstBpp = 0, srcBpr = 0, srcBpp = 0;
     uint8_t *dstBase = [dst lockPixelBase:NO bytesPerRow:&dstBpr bytesPerPixel:&dstBpp];
     uint8_t *srcBase = [src lockPixelBase:YES bytesPerRow:&srcBpr bytesPerPixel:&srcBpp];
-    if (dstBase && srcBase && dstBpp == 4 && srcBpp == 4 &&
+    BOOL compositeOk = dstBase && srcBase && dstBpp == 4U && srcBpp == 4U &&
         src.width > 0U && src.height > 0U && dst.width > 0U && dst.height > 0U &&
         src.width <= (SIZE_MAX / 4U) && dst.width <= (SIZE_MAX / 4U) &&
-        srcBpr >= src.width * 4U && dstBpr >= dst.width * 4U) {
+        srcBpr >= src.width * 4U && dstBpr >= dst.width * 4U;
+    if (compositeOk) {
         NSUInteger dstW = dst.width, dstH = dst.height;
         NSUInteger srcW = src.width, srcH = src.height;
         NSUInteger vx = (NSUInteger)fmax(0.0, viewport.originX);
@@ -1171,10 +1172,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                     drow[x] = IntelXe::TextureSampling::sourceOverStraightAlpha(sp, drow[x]);
                 }
             }
+        } else {
+            compositeOk = NO;
         }
     }
     [src unlockPixelBase:YES];
     [dst unlockPixelBase:NO];
+    return compositeOk;
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType
@@ -1248,8 +1252,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         const BOOL alphaComposite =
             shaderKind == IntelXe::Gen12::BuiltinShaderKind::AlphaCompositePS;
         _postSubmit(^{
-            [self compositeTexture:source intoTarget:target sampler:sampler
-                           viewport:viewport alphaComposite:alphaComposite];
+            if (![self compositeTexture:source intoTarget:target sampler:sampler
+                               viewport:viewport alphaComposite:alphaComposite]) {
+                [self markUnsupported];
+            }
         });
         return;
     }
@@ -1361,7 +1367,6 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _postSubmit = nil;
     _resourceRetain = nil;
     _gpuDrawRecorded = nil;
-    _commandFailure = nil;
 }
 
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder {
@@ -1838,6 +1843,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 
     if (submitOk) {
         for (dispatch_block_t operation in _postSubmitOperations) operation();
+        if (_commandEncodingFailed) {
+            submitOk = NO;
+            errorCode = 5;
+            errorText = @"A deferred CPU texture operation could not complete.";
+        }
+    }
+    if (submitOk) {
         if (_pendingDrawable) [_pendingDrawable present];
         _status = MTLCommandBufferStatusCompleted;
     } else {
