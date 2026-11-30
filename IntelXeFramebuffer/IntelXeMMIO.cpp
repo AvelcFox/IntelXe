@@ -211,6 +211,9 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
 
 bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
     switch (offset) {
+        case Regs::kGen12GlobalMocs0:
+        case Regs::kGen12GlobalMocs1:
+        case Regs::kGen9LncfcMocs0:
         case Regs::kDdiAuxCtlA:
         case Regs::kDdiAuxDataA0:
         case 0x64018U:
