@@ -176,7 +176,7 @@ static void testRcsCommandWhitelist() {
         Gen12::kPipeControl,
         (1U << 20) | (1U << 12) | (1U << 5),
         0U, 0U, 0U, 0U,
-        Gen12::k3DStateVfTopology, 0U,
+        Gen12::k3DStateVfTopology, 4U,
         Gen12::k3DPrimitive, 0U, 3U, 0U, 1U, 0U, 0U
     };
     assert(validateRcsBatchCommands(safeBatch,
