@@ -714,7 +714,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (void)markUnsupported {
     _encodingFailed = YES;
-    [self markUnsupported];
+    if (_commandFailure) _commandFailure();
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
@@ -779,6 +779,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         viewport.width != _viewport.width || viewport.height != _viewport.height ||
         viewport.znear != _viewport.znear || viewport.zfar != _viewport.zfar) {
         [self markUnsupported];
+        return;
     }
     _viewport = viewport;
     _hasViewport = YES;
