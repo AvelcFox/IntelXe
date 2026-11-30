@@ -386,8 +386,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (BOOL)isBGRA8RenderTarget {
-    return _desc.pixelFormat == MTLPixelFormatBGRA8Unorm ||
-           _desc.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB;
+    return _desc.pixelFormat == MTLPixelFormatBGRA8Unorm;
 }
 
 - (void)dealloc {
