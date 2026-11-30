@@ -1868,7 +1868,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     __weak IntelXeMTLCommandBuffer *weakSelf = self;
     IntelXeMTLRenderCommandEncoder *enc =
         [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device
-                                                   descriptor:descriptor
+                                                   descriptor:(registered ? descriptor : nil)
                                                   batchSubmit:^(const uint32_t *dwords, size_t count) {
             [weakSelf appendRcsBatchDwords:dwords count:count];
         }
