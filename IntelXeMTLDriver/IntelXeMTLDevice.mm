@@ -1435,7 +1435,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) void (^commandFailure)(void);
-@property (nonatomic, copy) BOOL (^operationAllowed)(void);
+@property (nonatomic, copy) BOOL (^operationSubmit)(dispatch_block_t);
 @property (nonatomic, copy) void (^encoderEnded)(void);
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
@@ -1457,8 +1457,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return;
     }
     if (range.length == 0U) return;
-    if (self.operationAllowed && !self.operationAllowed()) return;
-    memset((uint8_t *)buffer.contents + range.location, value, range.length);
+    dispatch_block_t operation = ^{
+        memset((uint8_t *)buffer.contents + range.location, value, range.length);
+    };
+    if (self.operationSubmit && !self.operationSubmit(operation)) return;
+    if (!self.operationSubmit) operation();
 }
 
 - (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
@@ -1476,10 +1479,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return;
     }
     if (size == 0U) return;
-    if (self.operationAllowed && !self.operationAllowed()) return;
-    memmove((uint8_t *)destinationBuffer.contents + destinationOffset,
-            (const uint8_t *)sourceBuffer.contents + sourceOffset,
-            size);
+    dispatch_block_t operation = ^{
+        memmove((uint8_t *)destinationBuffer.contents + destinationOffset,
+                (const uint8_t *)sourceBuffer.contents + sourceOffset,
+                size);
+    };
+    if (self.operationSubmit && !self.operationSubmit(operation)) return;
+    if (!self.operationSubmit) operation();
 }
 
 - (void)copyFromTexture:(id<MTLTexture>)sourceTexture toTexture:(id<MTLTexture>)destinationTexture {
@@ -1516,6 +1522,42 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
          destinationOrigin:origin];
 }
 
+- (void)performTextureCopyFrom:(IntelXeMTLTexture *)src
+                         sourceOrigin:(MTLOrigin)sourceOrigin
+                           sourceSize:(MTLSize)sourceSize
+                               toDest:(IntelXeMTLTexture *)dst
+                    destinationOrigin:(MTLOrigin)destinationOrigin {
+    NSUInteger sBpr = 0U, sBpp = 0U, dBpr = 0U, dBpp = 0U;
+    const BOOL sameTexture = [src aliasesTexture:dst];
+    uint8_t *sBase = [src lockPixelBase:sameTexture ? NO : YES
+                            bytesPerRow:&sBpr bytesPerPixel:&sBpp];
+    uint8_t *dBase = sameTexture ? sBase
+        : [dst lockPixelBase:NO bytesPerRow:&dBpr bytesPerPixel:&dBpp];
+    if (sameTexture) { dBpr = sBpr; dBpp = sBpp; }
+
+    BOOL copyOk = sBase && dBase && src.pixelFormat == dst.pixelFormat &&
+        sBpp > 0U && sBpp == dBpp &&
+        src.width <= (SIZE_MAX / sBpp) && dst.width <= (SIZE_MAX / dBpp) &&
+        sBpr >= src.width * sBpp && dBpr >= dst.width * dBpp &&
+        sourceSize.width <= (SIZE_MAX / sBpp);
+    if (copyOk) {
+        const NSUInteger rowBytes = sourceSize.width * sBpp;
+        const BOOL reverseRows = sameTexture &&
+            destinationOrigin.y > sourceOrigin.y &&
+            destinationOrigin.y < sourceOrigin.y + sourceSize.height;
+        for (NSUInteger row = 0; row < sourceSize.height; ++row) {
+            const NSUInteger y = reverseRows ? (sourceSize.height - 1U - row) : row;
+            const uint8_t *sp = sBase + (sourceOrigin.y + y) * sBpr + sourceOrigin.x * sBpp;
+            uint8_t *dp = dBase + (destinationOrigin.y + y) * dBpr + destinationOrigin.x * dBpp;
+            memmove(dp, sp, rowBytes);
+        }
+    } else if (self.commandFailure) {
+        self.commandFailure();
+    }
+    if (!sameTexture && dBase) [dst unlockPixelBase:NO];
+    if (sBase) [src unlockPixelBase:sameTexture ? NO : YES];
+}
+
 - (void)copyFromTexture:(id<MTLTexture>)sourceTexture
             sourceSlice:(NSUInteger)sourceSlice
             sourceLevel:(NSUInteger)sourceLevel
@@ -1540,48 +1582,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         sourceSize.height > (src.height - sourceOrigin.y) ||
         destinationOrigin.x > dst.width || destinationOrigin.y > dst.height ||
         sourceSize.width > (dst.width - destinationOrigin.x) ||
-        sourceSize.height > (dst.height - destinationOrigin.y)) {
+        sourceSize.height > (dst.height - destinationOrigin.y) ||
+        ([src sharesIOSurface:dst] && ![src aliasesTexture:dst])) {
         if (self.commandFailure) self.commandFailure();
         return;
     }
-
-    NSUInteger sBpr = 0U, sBpp = 0U, dBpr = 0U, dBpp = 0U;
-    if ([src sharesIOSurface:dst] && ![src aliasesTexture:dst]) {
-        if (self.commandFailure) self.commandFailure();
-        return;
-    }
-    const BOOL sameTexture = [src aliasesTexture:dst];
-    uint8_t *sBase = [src lockPixelBase:sameTexture ? NO : YES
-                            bytesPerRow:&sBpr bytesPerPixel:&sBpp];
-    uint8_t *dBase = sameTexture ? sBase
-        : [dst lockPixelBase:NO bytesPerRow:&dBpr bytesPerPixel:&dBpp];
-    if (sameTexture) { dBpr = sBpr; dBpp = sBpp; }
-
-    BOOL copyOk = sBase && dBase && src.pixelFormat == dst.pixelFormat &&
-        sBpp > 0U && sBpp == dBpp &&
-        src.width <= (SIZE_MAX / sBpp) && dst.width <= (SIZE_MAX / dBpp) &&
-        sBpr >= src.width * sBpp && dBpr >= dst.width * dBpp &&
-        sourceSize.width <= (SIZE_MAX / sBpp);
-    if (copyOk && sourceSize.width > 0U && sourceSize.height > 0U &&
-        self.operationAllowed && !self.operationAllowed()) {
-        copyOk = NO;
-    }
-    if (copyOk) {
-        const NSUInteger rowBytes = sourceSize.width * sBpp;
-        const BOOL reverseRows = sameTexture &&
-            destinationOrigin.y > sourceOrigin.y &&
-            destinationOrigin.y < sourceOrigin.y + sourceSize.height;
-        for (NSUInteger row = 0; row < sourceSize.height; ++row) {
-            const NSUInteger y = reverseRows ? (sourceSize.height - 1U - row) : row;
-            const uint8_t *sp = sBase + (sourceOrigin.y + y) * sBpr + sourceOrigin.x * sBpp;
-            uint8_t *dp = dBase + (destinationOrigin.y + y) * dBpr + destinationOrigin.x * dBpp;
-            memmove(dp, sp, rowBytes);
-        }
-    } else if (self.commandFailure) {
-        self.commandFailure();
-    }
-    if (!sameTexture && dBase) [dst unlockPixelBase:NO];
-    if (sBase) [src unlockPixelBase:sameTexture ? NO : YES];
+    if (sourceSize.width == 0U || sourceSize.height == 0U) return;
+    dispatch_block_t operation = ^{
+        [self performTextureCopyFrom:src sourceOrigin:sourceOrigin sourceSize:sourceSize
+                               toDest:dst destinationOrigin:destinationOrigin];
+    };
+    if (self.operationSubmit && !self.operationSubmit(operation)) return;
+    if (!self.operationSubmit) operation();
 }
 
 - (void)synchronizeResource:(id<MTLResource>)resource {
@@ -1697,7 +1709,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 - (BOOL)registerEncoder;
 - (void)endEncoder;
 - (BOOL)registerRenderEncoder;
-- (BOOL)recordCpuBlitOperation;
+- (BOOL)appendCpuBlitOperation:(dispatch_block_t)operation;
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -1809,8 +1821,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     if (_hasCpuFallback || _hasCpuBlitOperation) _commandEncodingFailed = YES;
 }
 
-- (BOOL)recordCpuBlitOperation {
-    if (_status == MTLCommandBufferStatusCommitted ||
+- (BOOL)appendCpuBlitOperation:(dispatch_block_t)operation {
+    if (!operation || _status == MTLCommandBufferStatusCommitted ||
         _status == MTLCommandBufferStatusScheduled ||
         _status == MTLCommandBufferStatusCompleted ||
         _status == MTLCommandBufferStatusError) {
@@ -1818,10 +1830,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         return NO;
     }
     _hasCpuBlitOperation = YES;
-    if (_hasGpuRenderDraw || _hasCpuFallback) {
+    if (_hasGpuRenderDraw || _hasCpuFallback || _renderEncoderCount != 0U ||
+        _postSubmitOperations.count >= 64U) {
         _commandEncodingFailed = YES;
         return NO;
     }
+    [_postSubmitOperations addObject:[operation copy]];
     return YES;
 }
 
@@ -2063,8 +2077,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         IntelXeMTLCommandBuffer *strongSelf = weakSelf;
         if (strongSelf) strongSelf->_commandEncodingFailed = YES;
     };
-    enc.operationAllowed = ^{
-        return weakSelf ? [weakSelf recordCpuBlitOperation] : NO;
+    enc.operationSubmit = ^BOOL(dispatch_block_t operation) {
+        return weakSelf ? [weakSelf appendCpuBlitOperation:operation] : NO;
     };
     return enc;
 }
