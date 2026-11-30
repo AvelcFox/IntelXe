@@ -543,6 +543,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setOverrideTriple:(NSString *)triple { (void)triple; }
 - (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
+    if (!functionName || ![_parsedFunctionNames containsObject:functionName]) return nil;
     IntelXeMTLFunction *fn = [IntelXeMTLFunction new];
     fn.device = _device;
     fn.name = functionName ?: @"main";
@@ -557,8 +558,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues error:(NSError * _Nullable __autoreleasing *)error {
     (void)constantValues;
-    if (error) *error = nil;
-    return [self newFunctionWithName:name];
+    id<MTLFunction> function = [self newFunctionWithName:name];
+    if (error) {
+        *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary" code:12
+            userInfo:@{NSLocalizedDescriptionKey: @"The requested function is not present in this library."}];
+    }
+    return function;
 }
 - (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
     (void)constantValues;
@@ -1839,7 +1844,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
-    NSData *nsData = (NSData *)data;
+    const void *bytes = nullptr;
+    size_t length = 0U;
+    dispatch_data_t mapped = data ? dispatch_data_create_map(data, &bytes, &length) : nil;
+    NSData *nsData = (mapped && bytes && length > 0U)
+        ? [NSData dataWithBytes:bytes length:length] : nil;
     IntelXeMTLLibrary *lib = [self libraryFromNSData:nsData label:@"IntelXeDataLibrary"];
     if (!lib && error) {
         *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:11
@@ -1852,13 +1861,19 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
     NSData *nsData = url ? [NSData dataWithContentsOfURL:url] : nil;
-    return [self libraryFromNSData:nsData label:url.lastPathComponent ?: @"IntelXeURLLibrary"];
+    IntelXeMTLLibrary *lib = [self libraryFromNSData:nsData label:url.lastPathComponent ?: @"IntelXeURLLibrary"];
+    if (!lib && error) *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:13
+        userInfo:@{NSLocalizedDescriptionKey: @"The URL did not contain a supported metallib."}];
+    return lib;
 }
 
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
     NSData *nsData = filepath ? [NSData dataWithContentsOfFile:filepath] : nil;
-    return [self libraryFromNSData:nsData label:filepath.lastPathComponent ?: @"IntelXeFileLibrary"];
+    IntelXeMTLLibrary *lib = [self libraryFromNSData:nsData label:filepath.lastPathComponent ?: @"IntelXeFileLibrary"];
+    if (!lib && error) *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:14
+        userInfo:@{NSLocalizedDescriptionKey: @"The file did not contain a supported metallib."}];
+    return lib;
 }
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction error:(NSError * _Nullable __autoreleasing *)error {
