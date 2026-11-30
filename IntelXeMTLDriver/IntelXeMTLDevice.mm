@@ -792,13 +792,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (!fullTarget) [self markUnsupported];
 }
 - (void)setCullMode:(MTLCullMode)cullMode {
-    if (cullMode != MTLCullModeNone && _commandFailure) _commandFailure();
+    if (cullMode != MTLCullModeNone) [self markUnsupported];
 }
 - (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding {
-    if (frontFacingWinding != MTLWindingCounterClockwise && _commandFailure) _commandFailure();
+    if (frontFacingWinding != MTLWindingCounterClockwise) [self markUnsupported];
 }
 - (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState {
-    if (depthStencilState && _commandFailure) _commandFailure();
+    if (depthStencilState) [self markUnsupported];
 }
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     if (!buffer && index == 0U) {
@@ -835,11 +835,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     (void)offset; (void)index;
-    if (buffer && _commandFailure) _commandFailure();
+    if (buffer) [self markUnsupported];
 }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
     (void)length; (void)index;
-    if (bytes && _commandFailure) _commandFailure();
+    if (bytes) [self markUnsupported];
 }
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     if (index != 0U) {
@@ -867,8 +867,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     _fragSamplers[index] = [sampler isKindOfClass:[IntelXeMTLSamplerState class]]
         ? (IntelXeMTLSamplerState *)sampler : nil;
-    if (sampler && (!_fragSamplers[index] || !_fragSamplers[index].supported) &&
-        _commandFailure) _commandFailure();
+    if (sampler && (!_fragSamplers[index] || !_fragSamplers[index].supported)) {
+        [self markUnsupported];
+    }
 }
 
 - (void)compositeBoundTextureIntoTarget {
