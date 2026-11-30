@@ -168,7 +168,7 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
     if (_ppgttGpuVa != 0ULL) {
         return _ppgttGpuVa;
     }
-    if (!_storage || _length == 0U || _length > (4U * 1024U * 1024U) ||
+    if (!_storage || _length == 0U || _length > (16U * 1024U * 1024U) ||
         ![_device conformsToProtocol:@protocol(IntelXePpgttDeviceBridge)]) {
         return 0ULL;
     }
@@ -311,7 +311,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         basePtr = _heapPixels;
         byteSize = _heapAllocBytes;
     }
-    if (basePtr && byteSize > 0 && byteSize <= (4U * 1024U * 1024U)) {
+    if (basePtr && byteSize > 0 && byteSize <= (16U * 1024U * 1024U)) {
         uint64_t handle = 0, gpuVa = 0;
         if ([bridge mapUserBuffer:basePtr size:byteSize outHandle:&handle outGpuVa:&gpuVa]) {
             _ppgttHandle = handle;
