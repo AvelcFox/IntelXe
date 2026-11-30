@@ -734,6 +734,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     BOOL _hasScissor;
     void (^_batchSubmit)(const uint32_t *, size_t);
     void (^_resourceRetain)(id<MTLResource>);
+    void (^_postSubmit)(dispatch_block_t);
     void (^_commandFailure)(void);
     BOOL _didEndEncoding;
     BOOL _encodingFailed;
@@ -744,6 +745,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                     descriptor:(MTLRenderPassDescriptor *)descriptor
                    batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
+                     postSubmit:(void (^)(dispatch_block_t))postSubmit
                  commandFailure:(void (^)(void))commandFailure;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 - (void)markUnsupported;
@@ -760,6 +762,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                     descriptor:(MTLRenderPassDescriptor *)descriptor
                    batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
+                     postSubmit:(void (^)(dispatch_block_t))postSubmit
                  commandFailure:(void (^)(void))commandFailure {
     self = [super init];
     if (self) {
@@ -767,6 +770,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _passDesc = descriptor;
         _batchSubmit = [batchSubmit copy];
         _resourceRetain = [resourceRetain copy];
+        _postSubmit = [postSubmit copy];
         _commandFailure = [commandFailure copy];
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
@@ -934,9 +938,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 }
 
-- (void)compositeBoundTextureIntoTarget {
-    IntelXeMTLTexture *src = _fragTextures[0];
-    IntelXeMTLTexture *dst = _colorTarget;
+- (void)compositeTexture:(IntelXeMTLTexture *)src
+                  intoTarget:(IntelXeMTLTexture *)dst
+                      sampler:(IntelXeMTLSamplerState *)sampler
+                     viewport:(MTLViewport)viewport {
+
     if (!src || !dst || src == dst) return;
     NSUInteger dstBpr = 0, dstBpp = 0, srcBpr = 0, srcBpp = 0;
     uint8_t *dstBase = [dst lockPixelBase:NO bytesPerRow:&dstBpr bytesPerPixel:&dstBpp];
@@ -947,14 +953,13 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         srcBpr >= src.width * 4U && dstBpr >= dst.width * 4U) {
         NSUInteger dstW = dst.width, dstH = dst.height;
         NSUInteger srcW = src.width, srcH = src.height;
-        NSUInteger vx = _hasViewport ? (NSUInteger)fmax(0.0, _viewport.originX) : 0;
-        NSUInteger vy = _hasViewport ? (NSUInteger)fmax(0.0, _viewport.originY) : 0;
-        NSUInteger vw = _hasViewport ? (NSUInteger)fmax(1.0, _viewport.width) : dstW;
-        NSUInteger vh = _hasViewport ? (NSUInteger)fmax(1.0, _viewport.height) : dstH;
+        NSUInteger vx = (NSUInteger)fmax(0.0, viewport.originX);
+        NSUInteger vy = (NSUInteger)fmax(0.0, viewport.originY);
+        NSUInteger vw = (NSUInteger)fmax(1.0, viewport.width);
+        NSUInteger vh = (NSUInteger)fmax(1.0, viewport.height);
         if (vx < dstW && vy < dstH) {
             if (vx + vw > dstW) vw = dstW - vx;
             if (vy + vh > dstH) vh = dstH - vy;
-            IntelXeMTLSamplerState *sampler = _fragSamplers[0];
             const MTLSamplerMinMagFilter activeFilter =
                 (srcW > vw || srcH > vh)
                     ? (sampler ? sampler.minFilter : MTLSamplerMinMagFilterNearest)
@@ -1055,8 +1060,14 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _batch.emitDrawPrimitive(static_cast<uint32_t>(vertexCount),
                              static_cast<uint32_t>(instanceCount),
                              static_cast<uint32_t>(vertexStart), gen12Topo);
-    if (_fragTextures[0] && _colorTarget) {
-        [self compositeBoundTextureIntoTarget];
+    if (_fragTextures[0] && _colorTarget && _postSubmit) {
+        IntelXeMTLTexture *source = _fragTextures[0];
+        IntelXeMTLTexture *target = _colorTarget;
+        IntelXeMTLSamplerState *sampler = _fragSamplers[0];
+        const MTLViewport viewport = _viewport;
+        _postSubmit(^{
+            [self compositeTexture:source intoTarget:target sampler:sampler viewport:viewport];
+        });
     }
 }
 
@@ -1149,6 +1160,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _batchSubmit(_batch.data(), _batch.dwordCount());
     }
     _batchSubmit = nil;
+    _postSubmit = nil;
 }
 
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder {
@@ -1311,6 +1323,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
     __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
     __strong NSMutableArray<id<MTLResource>> *_retainedResources;
+    __strong NSMutableArray<dispatch_block_t> *_postSubmitOperations;
     __strong NSError *_error;
     __strong id<MTLDrawable> _pendingDrawable;
     std::vector<XeBlitRectWire> _pendingHwBlits;
@@ -1321,6 +1334,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect;
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
+- (void)appendPostSubmitOperation:(dispatch_block_t)operation;
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -1334,6 +1348,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _scheduledHandlers = [NSMutableArray new];
         _completedHandlers = [NSMutableArray new];
         _retainedResources = [NSMutableArray new];
+        _postSubmitOperations = [NSMutableArray new];
     }
     return self;
 }
@@ -1397,6 +1412,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _pendingRcsBatch.insert(_pendingRcsBatch.end(), dwords, dwords + count);
 }
 
+- (void)appendPostSubmitOperation:(dispatch_block_t)operation {
+    if (!operation) return;
+    if (_postSubmitOperations.count >= 64U) {
+        _commandEncodingFailed = YES;
+        return;
+    }
+    [_postSubmitOperations addObject:[operation copy]];
+}
+
 - (void)commit {
     if (_status == MTLCommandBufferStatusCommitted ||
         _status == MTLCommandBufferStatusScheduled ||
@@ -1443,6 +1467,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 
     if (submitOk) {
+        for (dispatch_block_t operation in _postSubmitOperations) operation();
         if (_pendingDrawable) [_pendingDrawable present];
         _status = MTLCommandBufferStatusCompleted;
     } else {
@@ -1462,6 +1487,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _pendingHwBlits.clear();
     _pendingRcsBatch.clear();
     _pendingDrawable = nil;
+    [_postSubmitOperations removeAllObjects];
 }
 
 - (void)waitUntilScheduled {}
@@ -1478,6 +1504,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             if (resource) {
                 [_retainedResources addObject:resource];
             }
+        }
+                                                    postSubmit:^(dispatch_block_t operation) {
+            [self appendPostSubmitOperation:operation];
         }
                                                 commandFailure:^{
             _commandEncodingFailed = YES;
