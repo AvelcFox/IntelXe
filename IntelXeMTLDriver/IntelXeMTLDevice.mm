@@ -2447,7 +2447,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         !descriptor.rasterizationEnabled || hasAdditionalColorAttachment ||
         descriptor.maxVertexAmplificationCount != 1U) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:5
-            userInfo:@{NSLocalizedDescriptionKey: @"Blending, depth/stencil attachments, and alpha-to-coverage are not implemented."}];
+            userInfo:@{NSLocalizedDescriptionKey: @"Only a single unblended color target with full writes and basic rasterization is supported."}];
         return nil;
     }
     if (descriptor.vertexDescriptor != nil) {
