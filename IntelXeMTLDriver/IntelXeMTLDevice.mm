@@ -1680,6 +1680,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect {
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError) {
+        _commandEncodingFailed = YES;
+        return;
+    }
     if (_pendingHwBlits.size() < 64U) {
         _pendingHwBlits.push_back(rect);
     } else {
@@ -1688,7 +1695,11 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count {
-    if (!dwords || count == 0U || _pendingRcsBatch.size() > 1024U ||
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError ||
+        !dwords || count == 0U || _pendingRcsBatch.size() > 1024U ||
         count > (1024U - _pendingRcsBatch.size())) {
         _commandEncodingFailed = YES;
         return;
@@ -1698,6 +1709,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation {
     if (!operation) return;
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError) {
+        _commandEncodingFailed = YES;
+        return;
+    }
     _hasCpuFallback = YES;
     if (_hasGpuRenderDraw || _hasCpuBlitOperation || _renderEncoderCount != 1U ||
         _postSubmitOperations.count >= 64U) {
@@ -1713,6 +1731,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (BOOL)recordCpuBlitOperation {
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError) {
+        _commandEncodingFailed = YES;
+        return NO;
+    }
     _hasCpuBlitOperation = YES;
     if (_hasGpuRenderDraw || _hasCpuFallback) {
         _commandEncodingFailed = YES;
@@ -1722,6 +1747,13 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (void)registerRenderEncoder {
+    if (_status == MTLCommandBufferStatusCommitted ||
+        _status == MTLCommandBufferStatusScheduled ||
+        _status == MTLCommandBufferStatusCompleted ||
+        _status == MTLCommandBufferStatusError) {
+        _commandEncodingFailed = YES;
+        return;
+    }
     ++_renderEncoderCount;
     if (_hasCpuFallback) _commandEncodingFailed = YES;
 }
