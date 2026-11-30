@@ -10,6 +10,7 @@
 #include "IntelXeGen12Pipeline.hpp"
 #include "IntelXeGen12Isa.hpp"
 #include "IntelXeShaderCompiler.hpp"
+#include "Shared/IntelXeTextureSampling.hpp"
 
 // Direct bridge to live IntelXeUserClient on IntelXePCI (BCS0/RCS0 Execlists)
 namespace {
@@ -727,93 +728,6 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 }
 
-static BOOL intelXeResolveTexelIndex(int64_t input, NSUInteger extent,
-                                     MTLSamplerAddressMode mode, NSUInteger *output) {
-    if (extent == 0U || !output ||
-        extent > static_cast<NSUInteger>(INT64_MAX)) return NO;
-    const int64_t size = static_cast<int64_t>(extent);
-    switch (mode) {
-        case MTLSamplerAddressModeClampToEdge:
-            *output = static_cast<NSUInteger>(input < 0 ? 0 : (input >= size ? size - 1 : input));
-            return YES;
-        case MTLSamplerAddressModeMirrorClampToEdge: {
-            if (size > (INT64_MAX / 2)) return NO;
-            const int64_t mirrored = input < 0 ? -input - 1 : (input >= size ? (2 * size) - input - 1 : input);
-            *output = static_cast<NSUInteger>(mirrored < 0 ? 0 : (mirrored >= size ? size - 1 : mirrored));
-            return YES;
-        }
-        case MTLSamplerAddressModeClampToZero:
-        case MTLSamplerAddressModeClampToBorderColor:
-            if (input < 0 || input >= size) return NO;
-            *output = static_cast<NSUInteger>(input);
-            return YES;
-        case MTLSamplerAddressModeClampToZero:
-            if (input < 0 || input >= size) return NO;
-            *output = static_cast<NSUInteger>(input);
-            return YES;
-        case MTLSamplerAddressModeRepeat: {
-            int64_t wrapped = input % size;
-            if (wrapped < 0) wrapped += size;
-            *output = static_cast<NSUInteger>(wrapped);
-            return YES;
-        }
-        case MTLSamplerAddressModeMirrorRepeat: {
-            if (size > (INT64_MAX / 2)) return NO;
-            const int64_t period = size * 2;
-            int64_t wrapped = input % period;
-            if (wrapped < 0) wrapped += period;
-            if (wrapped >= size) wrapped = period - 1 - wrapped;
-            *output = static_cast<NSUInteger>(wrapped);
-            return YES;
-        }
-        default:
-            return NO;
-    }
-}
-
-static uint32_t intelXeFetchTexel(const uint8_t *base, NSUInteger pitch,
-                                  NSUInteger width, NSUInteger height,
-                                  int64_t x, int64_t y,
-                                  MTLSamplerAddressMode sMode,
-                                  MTLSamplerAddressMode tMode) {
-    NSUInteger sx = 0U, sy = 0U;
-    if (!intelXeResolveTexelIndex(x, width, sMode, &sx) ||
-        !intelXeResolveTexelIndex(y, height, tMode, &sy)) return 0U;
-    return *reinterpret_cast<const uint32_t *>(base + sy * pitch + sx * 4U);
-}
-
-static uint32_t intelXeSampleTexture(const uint8_t *base, NSUInteger pitch,
-                                     NSUInteger width, NSUInteger height,
-                                     double u, double v, BOOL linear,
-                                     MTLSamplerAddressMode sMode,
-                                     MTLSamplerAddressMode tMode) {
-    if (!linear) {
-        const int64_t x = static_cast<int64_t>(floor(u * width));
-        const int64_t y = static_cast<int64_t>(floor(v * height));
-        return intelXeFetchTexel(base, pitch, width, height, x, y, sMode, tMode);
-    }
-    const double px = u * width - 0.5;
-    const double py = v * height - 0.5;
-    const int64_t x0 = static_cast<int64_t>(floor(px));
-    const int64_t y0 = static_cast<int64_t>(floor(py));
-    const double fx = px - floor(px);
-    const double fy = py - floor(py);
-    const uint32_t p00 = intelXeFetchTexel(base, pitch, width, height, x0,     y0,     sMode, tMode);
-    const uint32_t p10 = intelXeFetchTexel(base, pitch, width, height, x0 + 1, y0,     sMode, tMode);
-    const uint32_t p01 = intelXeFetchTexel(base, pitch, width, height, x0,     y0 + 1, sMode, tMode);
-    const uint32_t p11 = intelXeFetchTexel(base, pitch, width, height, x0 + 1, y0 + 1, sMode, tMode);
-    uint32_t result = 0U;
-    for (uint32_t shift = 0U; shift < 32U; shift += 8U) {
-        const double a = static_cast<double>((p00 >> shift) & 0xFFU) * (1.0 - fx) +
-                         static_cast<double>((p10 >> shift) & 0xFFU) * fx;
-        const double b = static_cast<double>((p01 >> shift) & 0xFFU) * (1.0 - fx) +
-                         static_cast<double>((p11 >> shift) & 0xFFU) * fx;
-        const uint32_t channel = static_cast<uint32_t>(fmin(255.0, fmax(0.0, a * (1.0 - fy) + b * fy)) + 0.5);
-        result |= channel << shift;
-    }
-    return result;
-}
-
 - (void)compositeBoundTextureIntoTarget {
     IntelXeMTLTexture *src = _fragTextures[0];
     IntelXeMTLTexture *dst = _colorTarget;
@@ -840,17 +754,30 @@ static uint32_t intelXeSampleTexture(const uint8_t *base, NSUInteger pitch,
                     ? (sampler ? sampler.minFilter : MTLSamplerMinMagFilterNearest)
                     : (sampler ? sampler.magFilter : MTLSamplerMinMagFilterNearest);
             const BOOL linear = activeFilter == MTLSamplerMinMagFilterLinear;
-            const MTLSamplerAddressMode sMode = sampler
-                ? sampler.sAddressMode : MTLSamplerAddressModeClampToEdge;
-            const MTLSamplerAddressMode tMode = sampler
-                ? sampler.tAddressMode : MTLSamplerAddressModeClampToEdge;
+            const auto toAddressMode = [](MTLSamplerAddressMode mode) {
+                using IntelXe::TextureSampling::AddressMode;
+                switch (mode) {
+                    case MTLSamplerAddressModeClampToZero: return AddressMode::ClampToZero;
+                    case MTLSamplerAddressModeClampToBorderColor: return AddressMode::ClampToBorderColor;
+                    case MTLSamplerAddressModeRepeat: return AddressMode::Repeat;
+                    case MTLSamplerAddressModeMirrorRepeat: return AddressMode::MirrorRepeat;
+                    case MTLSamplerAddressModeMirrorClampToEdge: return AddressMode::MirrorClampToEdge;
+                    case MTLSamplerAddressModeClampToEdge:
+                    default: return AddressMode::ClampToEdge;
+                }
+            };
+            const auto sMode = toAddressMode(sampler ? sampler.sAddressMode : MTLSamplerAddressModeClampToEdge);
+            const auto tMode = toAddressMode(sampler ? sampler.tAddressMode : MTLSamplerAddressModeClampToEdge);
             for (NSUInteger y = 0; y < vh; ++y) {
                 uint32_t *drow = (uint32_t *)(dstBase + (vy + y) * dstBpr) + vx;
                 const double v = (static_cast<double>(y) + 0.5) / static_cast<double>(vh);
                 for (NSUInteger x = 0; x < vw; ++x) {
                     const double u = (static_cast<double>(x) + 0.5) / static_cast<double>(vw);
-                    uint32_t sp = intelXeSampleTexture(srcBase, srcBpr, srcW, srcH,
-                                                       u, v, linear, sMode, tMode);
+                    uint32_t sp = IntelXe::TextureSampling::sample(
+                        srcBase, srcBpr, srcW, srcH, u, v,
+                        linear ? IntelXe::TextureSampling::Filter::Linear
+                               : IntelXe::TextureSampling::Filter::Nearest,
+                        sMode, tMode);
                     uint32_t sa = (sp >> 24) & 0xFFU;
                     if (sa == 255U) {
                         drow[x] = sp;
