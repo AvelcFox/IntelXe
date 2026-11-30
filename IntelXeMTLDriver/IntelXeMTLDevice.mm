@@ -347,6 +347,87 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @end
 
 // ============================================================================
+// IntelXeMTLFunction / IntelXeMTLLibrary / IntelXeMTLComputePipelineState
+// ============================================================================
+
+@interface IntelXeMTLFunction : NSObject <MTLFunction>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic, assign) MTLFunctionType functionType;
+@end
+
+@implementation IntelXeMTLFunction
+- (NSArray<MTLVertexAttribute *> *)vertexAttributes { return @[]; }
+- (NSArray<MTLAttribute *> *)stageInputAttributes { return @[]; }
+- (NSDictionary<NSString *, MTLFunctionConstant *> *)functionConstantsDictionary { return @{}; }
+@end
+
+@interface IntelXeMTLLibrary : NSObject <MTLLibrary>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation IntelXeMTLLibrary
+- (NSArray<NSString *> *)functionNames { return @[@"vertex_main", @"fragment_main", @"compute_main"]; }
+- (NSArray<NSString *> *)externFunctionNames { return @[]; }
+- (NSString *)installName { return nil; }
+- (NSString *)overrideTriple { return nil; }
+- (void)setOverrideTriple:(NSString *)triple { (void)triple; }
+- (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
+- (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
+    IntelXeMTLFunction *fn = [IntelXeMTLFunction new];
+    fn.device = _device;
+    fn.name = functionName ?: @"main";
+    if ([fn.name containsString:@"vert"] || [fn.name containsString:@"vs"]) {
+        fn.functionType = MTLFunctionTypeVertex;
+    } else if ([fn.name containsString:@"frag"] || [fn.name containsString:@"fs"] || [fn.name containsString:@"ps"]) {
+        fn.functionType = MTLFunctionTypeFragment;
+    } else {
+        fn.functionType = MTLFunctionTypeKernel;
+    }
+    return fn;
+}
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues error:(NSError * _Nullable __autoreleasing *)error {
+    (void)constantValues;
+    if (error) *error = nil;
+    return [self newFunctionWithName:name];
+}
+- (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
+    (void)constantValues;
+    if (completionHandler) completionHandler([self newFunctionWithName:name], nil);
+}
+@end
+
+@interface IntelXeMTLComputePipelineState : NSObject <MTLComputePipelineState>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation IntelXeMTLComputePipelineState
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; }
+- (NSUInteger)threadExecutionWidth { return 16; }
+- (NSUInteger)staticThreadgroupMemoryLength { return 0; }
+- (BOOL)supportIndirectCommandBuffers { return NO; }
+@end
+
+@interface IntelXeMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation IntelXeMTLComputeCommandEncoder
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)state { (void)state; }
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
+- (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
+- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index { (void)texture; (void)index; }
+- (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { (void)sampler; (void)index; }
+- (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup { (void)threadgroupsPerGrid; (void)threadsPerThreadgroup; }
+- (void)dispatchThreads:(MTLSize)threadsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup { (void)threadsPerGrid; (void)threadsPerThreadgroup; }
+- (void)endEncoding {}
+@end
+
+// ============================================================================
 // IntelXeMTLRenderCommandEncoder
 // ============================================================================
 
@@ -569,6 +650,17 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return [[IntelXeMTLBlitCommandEncoder alloc] initWithDevice:_device];
 }
 
+- (id<MTLComputeCommandEncoder>)computeCommandEncoder {
+    IntelXeMTLComputeCommandEncoder *enc = [IntelXeMTLComputeCommandEncoder new];
+    enc.device = _device;
+    return enc;
+}
+
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)dispatchType {
+    (void)dispatchType;
+    return [self computeCommandEncoder];
+}
+
 @end
 
 // ============================================================================
@@ -577,6 +669,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 @interface IntelXeMTLCommandQueue : MTLIOAccelCommandQueue <MTLCommandQueue> {
     __weak id<MTLDevice> _xeDevice;
+    NSUInteger _gpuPriority;
+    NSUInteger _bgPriority;
 }
 - (instancetype)initWithXeDevice:(MTLIOAccelDevice *)device descriptor:(MTLCommandQueueDescriptor *)descriptor;
 @end
@@ -587,9 +681,42 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     self = [super initWithDevice:device descriptor:descriptor];
     if (self) {
         _xeDevice = (id<MTLDevice>)device;
+        _gpuPriority = 2;
+        _bgPriority = 2;
     }
     return self;
 }
+
+- (BOOL)_setGPUPriority:(NSUInteger)priority backgroundPriority:(NSUInteger)bgPriority {
+    _gpuPriority = priority;
+    _bgPriority = bgPriority;
+    return YES;
+}
+
+- (BOOL)setGPUPriority:(NSUInteger)priority {
+    _gpuPriority = priority;
+    return YES;
+}
+
+- (BOOL)setGPUPriority:(NSUInteger)priority offset:(unsigned short)offset {
+    (void)offset;
+    _gpuPriority = priority;
+    return YES;
+}
+
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)priority {
+    _bgPriority = priority;
+    return YES;
+}
+
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)priority offset:(unsigned short)offset {
+    (void)offset;
+    _bgPriority = priority;
+    return YES;
+}
+
+- (NSUInteger)getGPUPriority { return _gpuPriority; }
+- (NSUInteger)getBackgroundGPUPriority { return _bgPriority; }
 
 - (id<MTLCommandBuffer>)commandBuffer {
     return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
@@ -745,6 +872,60 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     pso.vertexShader = IntelXe::Gen12::compileMetalFunctionToGen12(vsName, false);
     pso.fragmentShader = IntelXe::Gen12::compileMetalFunctionToGen12(fsName, true);
     return pso;
+}
+
+- (id<MTLLibrary>)newDefaultLibrary {
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = @"IntelXeDefaultLibrary";
+    return lib;
+}
+
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError * _Nullable __autoreleasing *)error {
+    (void)source; (void)options;
+    if (error) *error = nil;
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = @"IntelXeSourceLibrary";
+    return lib;
+}
+
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError * _Nullable __autoreleasing *)error {
+    (void)data;
+    if (error) *error = nil;
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = @"IntelXeDataLibrary";
+    return lib;
+}
+
+- (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError * _Nullable __autoreleasing *)error {
+    if (error) *error = nil;
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = url.lastPathComponent ?: @"IntelXeURLLibrary";
+    return lib;
+}
+
+- (id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath error:(NSError * _Nullable __autoreleasing *)error {
+    if (error) *error = nil;
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = filepath.lastPathComponent ?: @"IntelXeFileLibrary";
+    return lib;
+}
+
+- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction error:(NSError * _Nullable __autoreleasing *)error {
+    if (error) *error = nil;
+    IntelXeMTLComputePipelineState *pso = [IntelXeMTLComputePipelineState new];
+    pso.device = self;
+    pso.label = computeFunction.name ?: @"IntelXeComputePSO";
+    return pso;
+}
+
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError * _Nullable __autoreleasing *)error {
+    (void)options; (void)reflection;
+    return [self newComputePipelineStateWithFunction:descriptor.computeFunction error:error];
 }
 
 @end
