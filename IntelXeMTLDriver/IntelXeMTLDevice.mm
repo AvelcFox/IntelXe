@@ -1819,7 +1819,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
             [weakSelf markGpuRenderDraw];
         }
                                                 commandFailure:^{
-            _commandEncodingFailed = YES;
+            if (weakSelf) weakSelf->_commandEncodingFailed = YES;
         }];
     // Render-pass clears are handled against the selected texture by the render
     // encoder. Do not enqueue a hard-coded 16x16 BCS blit here: it would modify
