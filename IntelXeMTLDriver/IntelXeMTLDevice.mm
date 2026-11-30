@@ -590,16 +590,37 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @interface IntelXeMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) void (^commandFailure)(void);
 @end
 
 @implementation IntelXeMTLComputeCommandEncoder
-- (void)setComputePipelineState:(id<MTLComputePipelineState>)state { (void)state; }
-- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
-- (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
-- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index { (void)texture; (void)index; }
-- (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index { (void)sampler; (void)index; }
-- (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup { (void)threadgroupsPerGrid; (void)threadsPerThreadgroup; }
-- (void)dispatchThreads:(MTLSize)threadsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup { (void)threadsPerGrid; (void)threadsPerThreadgroup; }
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)state {
+    if (state && self.commandFailure) self.commandFailure();
+}
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    (void)offset; (void)index;
+    if (buffer && self.commandFailure) self.commandFailure();
+}
+- (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
+    (void)length; (void)index;
+    if (bytes && self.commandFailure) self.commandFailure();
+}
+- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    (void)index;
+    if (texture && self.commandFailure) self.commandFailure();
+}
+- (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+    (void)index;
+    if (sampler && self.commandFailure) self.commandFailure();
+}
+- (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
+    (void)threadgroupsPerGrid; (void)threadsPerThreadgroup;
+    if (self.commandFailure) self.commandFailure();
+}
+- (void)dispatchThreads:(MTLSize)threadsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
+    (void)threadsPerGrid; (void)threadsPerThreadgroup;
+    if (self.commandFailure) self.commandFailure();
+}
 - (void)endEncoding {}
 @end
 
@@ -1350,6 +1371,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder {
     IntelXeMTLComputeCommandEncoder *enc = [IntelXeMTLComputeCommandEncoder new];
     enc.device = _device;
+    enc.commandFailure = ^{
+        _commandEncodingFailed = YES;
+    };
     return enc;
 }
 
@@ -1885,11 +1909,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction error:(NSError * _Nullable __autoreleasing *)error {
-    if (error) *error = nil;
-    IntelXeMTLComputePipelineState *pso = [IntelXeMTLComputePipelineState new];
-    pso.device = self;
-    pso.label = computeFunction.name ?: @"IntelXeComputePSO";
-    return pso;
+    (void)computeFunction;
+    if (error) *error = [NSError errorWithDomain:@"IntelXeMTLComputePipeline" code:1
+        userInfo:@{NSLocalizedDescriptionKey: @"Gen12 EU compute shader compilation and dispatch are not implemented."}];
+    return nil;
 }
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError * _Nullable __autoreleasing *)error {
