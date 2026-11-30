@@ -291,10 +291,20 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
         lockedIoSurface = YES;
         basePtr = IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
-        if (!basePtr) {
+        if (basePtr) {
+            // A plane base may point into the middle of the IOSurface allocation.
+            // Map only that plane's actual byte range, not the whole allocation
+            // starting at an interior pointer.
+            const size_t planePitch = IOSurfaceGetBytesPerRowOfPlane(_iosurface, _iosurfacePlane);
+            const size_t planeHeight = IOSurfaceGetHeightOfPlane(_iosurface, _iosurfacePlane);
+            if (planePitch != 0U && planeHeight != 0U &&
+                planeHeight <= (SIZE_MAX / planePitch)) {
+                byteSize = planePitch * planeHeight;
+            }
+        } else {
             basePtr = IOSurfaceGetBaseAddress(_iosurface);
+            byteSize = IOSurfaceGetAllocSize(_iosurface);
         }
-        byteSize = IOSurfaceGetAllocSize(_iosurface);
     } else if (_heapPixels && _heapAllocBytes > 0) {
         basePtr = _heapPixels;
         byteSize = _heapAllocBytes;
