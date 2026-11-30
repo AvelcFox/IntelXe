@@ -1407,9 +1407,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 const uint64_t texGpuVa = [xeTex mapIntoPpgttIfNeeded];
                 const NSUInteger rowPitch = [xeTex rowPitchBytes];
                 const uint64_t minPitch = static_cast<uint64_t>(xeTex.width) * 4ULL;
-                if (texGpuVa != 0ULL && [xeTex isBGRA8RenderTarget] &&
+                if (texGpuVa != 0ULL && (texGpuVa & 0xFFFULL) == 0ULL &&
+                    [xeTex isBGRA8RenderTarget] &&
                     xeTex.width > 0 && xeTex.height > 0 &&
-                    rowPitch >= minPitch && rowPitch <= UINT32_MAX &&
+                    rowPitch >= minPitch && rowPitch <= 0x40000U &&
                     (rowPitch & 63U) == 0U &&
                     xeTex.width <= 16384U && xeTex.height <= 16384U) {
                     IntelXe::Gen12::RenderSurfaceState rt0 =
