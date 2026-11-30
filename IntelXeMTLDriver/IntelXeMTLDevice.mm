@@ -1160,21 +1160,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                         drow[x] = sp;
                         continue;
                     }
-                    const uint32_t dp = drow[x];
-                    const uint32_t sa = (sp >> 24) & 0xFFU;
-                    const uint32_t da = (dp >> 24) & 0xFFU;
-                    const uint32_t inv = 255U - sa;
-                    const uint32_t outA = sa + ((da * inv + 127U) / 255U);
-                    uint32_t outPixel = outA << 24U;
-                    for (uint32_t shift = 0U; shift < 24U; shift += 8U) {
-                        const uint32_t sc = (sp >> shift) & 0xFFU;
-                        const uint32_t dc = (dp >> shift) & 0xFFU;
-                        const uint32_t premul = sc * sa + ((dc * da * inv + 127U) / 255U);
-                        const uint32_t channel = outA > 0U
-                            ? (premul + (outA / 2U)) / outA : 0U;
-                        outPixel |= (channel & 0xFFU) << shift;
-                    }
-                    drow[x] = outPixel;
+                    drow[x] = IntelXe::TextureSampling::sourceOverStraightAlpha(sp, drow[x]);
                 }
             }
         }
