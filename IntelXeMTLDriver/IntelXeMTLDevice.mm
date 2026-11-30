@@ -955,6 +955,32 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)offset; (void)index;
     if (buffer) [self markUnsupported];
 }
+
+- (void)setVertexTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    (void)index;
+    if (texture) [self markUnsupported];
+}
+
+- (void)setVertexTextures:(const id<MTLTexture>[])textures withRange:(NSRange)range {
+    if (!textures || range.location != 0U || range.length > 1U) {
+        [self markUnsupported];
+        return;
+    }
+    if (range.length == 1U && textures[0]) [self markUnsupported];
+}
+
+- (void)setVertexSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+    (void)index;
+    if (sampler) [self markUnsupported];
+}
+
+- (void)setVertexSamplerStates:(const id<MTLSamplerState>[])samplers withRange:(NSRange)range {
+    if (!samplers || range.location != 0U || range.length > 1U) {
+        [self markUnsupported];
+        return;
+    }
+    if (range.length == 1U && samplers[0]) [self markUnsupported];
+}
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
     (void)length; (void)index;
     if (bytes) [self markUnsupported];
