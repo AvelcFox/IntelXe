@@ -567,7 +567,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 - (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
     (void)constantValues;
-    if (completionHandler) completionHandler([self newFunctionWithName:name], nil);
+    id<MTLFunction> function = [self newFunctionWithName:name];
+    NSError *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary" code:12
+        userInfo:@{NSLocalizedDescriptionKey: @"The requested function is not present in this library."}];
+    if (completionHandler) completionHandler(function, error);
 }
 @end
 
