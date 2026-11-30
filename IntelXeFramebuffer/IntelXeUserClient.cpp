@@ -38,6 +38,8 @@ void IntelXeUserClient::releaseAllMappedSurfaces() {
         if (fMappedSurfaces[i].kernelSlot != 0) {
             if (!fProvider ||
                 !fProvider->unmapUserSurface(fMappedSurfaces[i].kernelSlot)) {
+                XE_UC_LOG("WARNING: unable to unmap user surface slot %u; keeping its memory descriptor prepared",
+                          fMappedSurfaces[i].kernelSlot);
                 continue;
             }
             fMappedSurfaces[i].kernelSlot = 0;
@@ -285,6 +287,8 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
                 if (!fProvider->unmapUserSurface(fMappedSurfaces[idx].kernelSlot)) {
                     // Preserve the prepared descriptor and handle so the caller
                     // can retry; never unpin pages while the GPU mapping may remain.
+                    XE_UC_LOG("ERROR: failed to unmap user surface handle %llu; pages remain pinned",
+                              static_cast<unsigned long long>(handle));
                     return kIOReturnError;
                 }
                 fMappedSurfaces[idx].kernelSlot = 0;
