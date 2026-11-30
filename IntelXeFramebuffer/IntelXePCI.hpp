@@ -49,6 +49,8 @@ public:
     bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit = false);
     bool submitUserRcsBatch(const uint32_t *dwords, uint32_t count);
     bool uploadUserRcsState(uint32_t byteOffset, const void *data, uint32_t byteSize);
+    bool mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount, uint32_t &outSlot, uint64_t &outGpuVa);
+    bool unmapUserSurface(uint32_t slot);
     bool setScanoutVisible(bool showGpuSurface);
     uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
     uint64_t completedRcsSubmits() const { return fBcsCtx.completedRcsSubmits(); }

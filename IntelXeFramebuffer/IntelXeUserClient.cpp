@@ -30,12 +30,30 @@ bool IntelXeUserClient::start(IOService *provider) {
     return true;
 }
 
+void IntelXeUserClient::releaseAllMappedSurfaces() {
+    for (uint32_t i = 0; i < kMaxClientSurfaces; ++i) {
+        if (fMappedSurfaces[i].kernelSlot != 0) {
+            if (fProvider) {
+                (void)fProvider->unmapUserSurface(fMappedSurfaces[i].kernelSlot);
+            }
+            fMappedSurfaces[i].kernelSlot = 0;
+        }
+        if (fMappedSurfaces[i].desc) {
+            fMappedSurfaces[i].desc->complete(kIODirectionInOut);
+            fMappedSurfaces[i].desc->release();
+            fMappedSurfaces[i].desc = nullptr;
+        }
+    }
+}
+
 void IntelXeUserClient::stop(IOService *provider) {
+    releaseAllMappedSurfaces();
     fProvider = nullptr;
     IOUserClient::stop(provider);
 }
 
 IOReturn IntelXeUserClient::clientClose(void) {
+    releaseAllMappedSurfaces();
     terminate();
     return kIOReturnSuccess;
 }
@@ -128,6 +146,122 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             arguments->scalarOutput[1] = fProvider->rcsStateHeapSize();
             arguments->scalarOutput[2] = fProvider->frontFbPpgttVa();
             arguments->scalarOutput[3] = fProvider->backFbPpgttVa();
+            return kIOReturnSuccess;
+        }
+
+        case kIntelXeSelectorMapUserSurface: {
+            if (!fTask || !arguments->scalarInput || arguments->scalarInputCount < 2U ||
+                !arguments->scalarOutput || arguments->scalarOutputCount < 2U) {
+                return kIOReturnBadArgument;
+            }
+            const uint64_t userAddr = arguments->scalarInput[0];
+            const uint64_t byteSize = arguments->scalarInput[1];
+            const uint64_t maxBytes =
+                static_cast<uint64_t>(IntelXe::IntelXeCommandSubmit::kMaxUserSurfacePages) * 4096ULL;
+            if (userAddr == 0ULL || byteSize == 0ULL || byteSize > maxBytes) {
+                return kIOReturnBadArgument;
+            }
+            const uint64_t pageOffset  = userAddr & 0xFFFULL;
+            const uint64_t alignedAddr = userAddr & ~0xFFFULL;
+            const uint64_t alignedLen  = (byteSize + pageOffset + 0xFFFULL) & ~0xFFFULL;
+            const uint32_t pageCount   = static_cast<uint32_t>(alignedLen >> 12);
+            if (pageCount == 0 || pageCount > IntelXe::IntelXeCommandSubmit::kMaxUserSurfacePages) {
+                return kIOReturnBadArgument;
+            }
+
+            uint32_t clientSlot = kMaxClientSurfaces;
+            for (uint32_t i = 0; i < kMaxClientSurfaces; ++i) {
+                if (!fMappedSurfaces[i].desc && fMappedSurfaces[i].kernelSlot == 0) {
+                    clientSlot = i;
+                    break;
+                }
+            }
+            if (clientSlot >= kMaxClientSurfaces) {
+                return kIOReturnNoResources;
+            }
+
+            IOMemoryDescriptor *desc = IOMemoryDescriptor::withAddressRange(
+                static_cast<mach_vm_address_t>(alignedAddr),
+                static_cast<mach_vm_size_t>(alignedLen),
+                kIODirectionInOut,
+                fTask);
+            if (!desc) {
+                return kIOReturnNoMemory;
+            }
+            if (desc->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+                desc->release();
+                return kIOReturnVMError;
+            }
+
+            const size_t physBufBytes = static_cast<size_t>(pageCount) * sizeof(uint64_t);
+            uint64_t *physPages = static_cast<uint64_t *>(IOMalloc(physBufBytes));
+            if (!physPages) {
+                desc->complete(kIODirectionInOut);
+                desc->release();
+                return kIOReturnNoMemory;
+            }
+
+            bool physOk = true;
+            uint32_t pageIdx = 0;
+            IOByteCount offset = 0;
+            while (pageIdx < pageCount && offset < alignedLen) {
+                IOByteCount segLen = 0;
+                const IOPhysicalAddress segPhys =
+                    desc->getPhysicalSegment(offset, &segLen, kIOMemoryMapperNone);
+                if (segPhys == 0 || segLen < 4096U || (segPhys & 0xFFFULL) != 0ULL) {
+                    physOk = false;
+                    break;
+                }
+                const uint32_t segPages = static_cast<uint32_t>(segLen >> 12);
+                for (uint32_t s = 0; s < segPages && pageIdx < pageCount; ++s) {
+                    physPages[pageIdx++] = static_cast<uint64_t>(segPhys) + (static_cast<uint64_t>(s) << 12);
+                }
+                offset += static_cast<IOByteCount>(segPages) << 12;
+            }
+            if (pageIdx != pageCount) {
+                physOk = false;
+            }
+
+            uint32_t kernelSlot = 0;
+            uint64_t gpuVaBase = 0;
+            const bool mapped = physOk &&
+                fProvider->mapUserSurfacePages(physPages, pageCount, kernelSlot, gpuVaBase);
+            IOFree(physPages, physBufBytes);
+
+            if (!mapped) {
+                desc->complete(kIODirectionInOut);
+                desc->release();
+                return kIOReturnError;
+            }
+
+            fMappedSurfaces[clientSlot].kernelSlot = kernelSlot;
+            fMappedSurfaces[clientSlot].desc       = desc;
+            arguments->scalarOutput[0] = static_cast<uint64_t>(clientSlot + 1U);
+            arguments->scalarOutput[1] = gpuVaBase + pageOffset;
+            return kIOReturnSuccess;
+        }
+
+        case kIntelXeSelectorUnmapUserSurface: {
+            if (!arguments->scalarInput || arguments->scalarInputCount < 1U) {
+                return kIOReturnBadArgument;
+            }
+            const uint64_t handle = arguments->scalarInput[0];
+            if (handle == 0ULL || handle > kMaxClientSurfaces) {
+                return kIOReturnBadArgument;
+            }
+            const uint32_t idx = static_cast<uint32_t>(handle - 1U);
+            if (!fMappedSurfaces[idx].desc && fMappedSurfaces[idx].kernelSlot == 0) {
+                return kIOReturnNotFound;
+            }
+            if (fMappedSurfaces[idx].kernelSlot != 0) {
+                (void)fProvider->unmapUserSurface(fMappedSurfaces[idx].kernelSlot);
+                fMappedSurfaces[idx].kernelSlot = 0;
+            }
+            if (fMappedSurfaces[idx].desc) {
+                fMappedSurfaces[idx].desc->complete(kIODirectionInOut);
+                fMappedSurfaces[idx].desc->release();
+                fMappedSurfaces[idx].desc = nullptr;
+            }
             return kIOReturnSuccess;
         }
 

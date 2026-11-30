@@ -23,6 +23,7 @@ constexpr uint32_t k3DStateSf               = 0x78130002U;
 constexpr uint32_t k3DStateSbe              = 0x781F0004U;
 constexpr uint32_t k3DStateWm               = 0x78140000U;
 constexpr uint32_t k3DStatePs               = 0x7820000BU;
+constexpr uint32_t k3DStatePsExtra          = 0x784F0000U;
 constexpr uint32_t k3DStateViewportSfClip   = 0x78210000U;
 constexpr uint32_t k3DStateBlendPointers    = 0x78240000U;
 constexpr uint32_t k3DStateBindingTablePs   = 0x782A0000U;
@@ -83,6 +84,9 @@ public:
     void emitStatePointers(uint32_t sfClipViewportOff, uint32_t blendStateOff, uint32_t psBindingTableOff);
     void emitNullDepthBuffer();
     void emitViewportAndRasterDefaults(uint32_t width, uint32_t height);
+    void emitVertexBuffers(uint64_t vertexBufGpuVa, uint32_t strideBytes, uint32_t totalBytes);
+    void emitVertexElementsFloat4();
+    void emitShaderStages(uint64_t vsKernelOffset, uint64_t psKernelOffset, bool enableEuDispatch);
     void emitDrawPrimitive(uint32_t vertexCount, uint32_t instanceCount,
                            uint32_t startVertex, uint32_t topology);
     void emitFastColorFill(uint64_t dstGpuVa, uint32_t pitchBytes,

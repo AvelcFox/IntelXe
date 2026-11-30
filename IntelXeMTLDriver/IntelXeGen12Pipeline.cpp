@@ -104,6 +104,57 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     emit(0x00100000U);
 }
 
+void Gen12BatchBuilder::emitVertexBuffers(uint64_t vertexBufGpuVa, uint32_t strideBytes, uint32_t totalBytes) {
+    // Gen12 3DSTATE_VERTEX_BUFFERS (5 DW: header + 1x 4-DW VERTEX_BUFFER_STATE)
+    emit(k3DStateVertexBuffers);
+    emit(strideBytes & 0x0FFFU); // VB Index 0, Pitch = strideBytes
+    emit64(vertexBufGpuVa);
+    emit(totalBytes);
+}
+
+void Gen12BatchBuilder::emitVertexElementsFloat4() {
+    // Gen12 3DSTATE_VERTEX_ELEMENTS (3 DW: header + 1x 2-DW VERTEX_ELEMENT_STATE)
+    emit(k3DStateVertexElements);
+    // VB 0, Valid (bit 26), Format = R32G32B32A32_FLOAT (0x000), Offset = 0
+    emit((1U << 26));
+    // Component 0..3 = VFCOMP_STORE_SRC (1)
+    emit((1U << 28) | (1U << 24) | (1U << 20) | (1U << 16));
+}
+
+void Gen12BatchBuilder::emitShaderStages(uint64_t vsKernelOffset, uint64_t psKernelOffset, bool enableEuDispatch) {
+    // 3DSTATE_VS (9 DW)
+    emit(k3DStateVs);
+    emit64(vsKernelOffset & ~0x3FULL);
+    emit(0U);
+    emit64(0ULL); // Scratch space
+    emit((1U << 20) | (1U << 11)); // Dispatch GRF Start = 1, URB Read Len = 1
+    emit((63U << 25) | (enableEuDispatch ? 1U : 0U)); // Max Threads = 63, Enable
+    emit(0U);
+
+    // 3DSTATE_SBE (6 DW)
+    emit(k3DStateSbe);
+    emit((1U << 22) | (1U << 11) | (1U << 4)); // 1 SF attr, URB read len 1, offset 1
+    emit(0U);
+    emit(0U);
+    emit(0U);
+    emit(0U);
+
+    // 3DSTATE_PS (13 DW)
+    emit(k3DStatePs);
+    emit64(psKernelOffset & ~0x3FULL);
+    emit(0U);
+    emit64(0ULL); // Scratch space
+    emit(63U << 23); // Max Threads per PSD = 63
+    emit(0U);
+    emit(0U);
+    emit64(0ULL); // Kernel Start Pointer 1
+    emit64(0ULL); // Kernel Start Pointer 2
+
+    // 3DSTATE_PS_EXTRA (2 DW)
+    emit(k3DStatePsExtra);
+    emit(enableEuDispatch ? (1U << 31) : 0U); // PixelShaderValid
+}
+
 void Gen12BatchBuilder::emitDrawPrimitive(uint32_t vertexCount, uint32_t instanceCount,
                                           uint32_t startVertex, uint32_t topology) {
     // 3DSTATE_VF_TOPOLOGY

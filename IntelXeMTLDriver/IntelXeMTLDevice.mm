@@ -20,12 +20,19 @@ struct XeBlitRectWire {
     uint16_t y2;
     uint32_t color;
 };
-constexpr uint32_t kXeSelectorSubmitBlitBatch = 0;
-constexpr uint32_t kXeSelectorGetInfo         = 1;
-constexpr uint32_t kXeSelectorSubmitRcsBatch  = 4;
-constexpr uint32_t kXeSelectorUploadRcsState  = 5;
-constexpr uint32_t kXeSelectorGetRcsHeapInfo  = 6;
+constexpr uint32_t kXeSelectorSubmitBlitBatch  = 0;
+constexpr uint32_t kXeSelectorGetInfo          = 1;
+constexpr uint32_t kXeSelectorSubmitRcsBatch   = 4;
+constexpr uint32_t kXeSelectorUploadRcsState   = 5;
+constexpr uint32_t kXeSelectorGetRcsHeapInfo   = 6;
+constexpr uint32_t kXeSelectorMapUserSurface   = 7;
+constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 } // namespace
+
+@protocol IntelXePpgttDeviceBridge <NSObject>
+- (BOOL)mapUserBuffer:(const void *)ptr size:(size_t)size outHandle:(uint64_t *)outHandle outGpuVa:(uint64_t *)outGpuVa;
+- (void)unmapUserBufferHandle:(uint64_t)handle;
+@end
 
 // ============================================================================
 // Private Metal.framework IOAccelerator base class declarations
@@ -154,9 +161,12 @@ constexpr uint32_t kXeSelectorGetRcsHeapInfo  = 6;
     IOSurfaceRef _iosurface;
     NSUInteger _iosurfacePlane;
     void *_heapPixels;
+    size_t _heapAllocBytes;
     NSUInteger _bytesPerRow;
     NSUInteger _bytesPerPixel;
     MTLTextureDescriptor *_desc;
+    uint64_t _ppgttHandle;
+    uint64_t _ppgttGpuVa;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
@@ -164,6 +174,8 @@ constexpr uint32_t kXeSelectorGetRcsHeapInfo  = 6;
 - (void)clearWithColor:(MTLClearColor)color;
 - (uint8_t *)lockPixelBase:(BOOL)readOnly bytesPerRow:(NSUInteger *)outBpr bytesPerPixel:(NSUInteger *)outBpp;
 - (void)unlockPixelBase:(BOOL)readOnly;
+- (uint64_t)mapIntoPpgttIfNeeded;
+- (uint64_t)gpuVirtualAddress;
 @end
 
 static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
@@ -210,7 +222,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             _bytesPerRow = ((desc.width * _bytesPerPixel) + 63U) & ~63U;
             size_t total = _bytesPerRow * (desc.height > 0 ? desc.height : 1U) * (desc.depth > 0 ? desc.depth : 1U);
             if (total == 0) total = 4096U;
-            if (posix_memalign(&_heapPixels, 4096U, (total + 4095U) & ~4095U) != 0) {
+            _heapAllocBytes = (total + 4095U) & ~4095U;
+            if (posix_memalign(&_heapPixels, 4096U, _heapAllocBytes) != 0) {
                 return nil;
             }
             memset(_heapPixels, 0, total);
@@ -219,7 +232,52 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return self;
 }
 
+- (uint64_t)mapIntoPpgttIfNeeded {
+    if (_ppgttGpuVa != 0ULL) {
+        return _ppgttGpuVa;
+    }
+    if (![_device conformsToProtocol:@protocol(IntelXePpgttDeviceBridge)]) {
+        return 0ULL;
+    }
+    id<IntelXePpgttDeviceBridge> bridge = (id<IntelXePpgttDeviceBridge>)_device;
+    const void *basePtr = nullptr;
+    size_t byteSize = 0;
+    BOOL lockedIoSurface = NO;
+    if (_iosurface) {
+        IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
+        lockedIoSurface = YES;
+        basePtr = IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
+        if (!basePtr) {
+            basePtr = IOSurfaceGetBaseAddress(_iosurface);
+        }
+        byteSize = IOSurfaceGetAllocSize(_iosurface);
+    } else if (_heapPixels && _heapAllocBytes > 0) {
+        basePtr = _heapPixels;
+        byteSize = _heapAllocBytes;
+    }
+    if (basePtr && byteSize > 0 && byteSize <= (4U * 1024U * 1024U)) {
+        uint64_t handle = 0, gpuVa = 0;
+        if ([bridge mapUserBuffer:basePtr size:byteSize outHandle:&handle outGpuVa:&gpuVa]) {
+            _ppgttHandle = handle;
+            _ppgttGpuVa  = gpuVa;
+        }
+    }
+    if (lockedIoSurface) {
+        IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
+    }
+    return _ppgttGpuVa;
+}
+
+- (uint64_t)gpuVirtualAddress {
+    return [self mapIntoPpgttIfNeeded];
+}
+
 - (void)dealloc {
+    if (_ppgttHandle != 0ULL && [_device conformsToProtocol:@protocol(IntelXePpgttDeviceBridge)]) {
+        [(id<IntelXePpgttDeviceBridge>)_device unmapUserBufferHandle:_ppgttHandle];
+        _ppgttHandle = 0ULL;
+        _ppgttGpuVa  = 0ULL;
+    }
     if (_iosurface) {
         CFRelease(_iosurface);
         _iosurface = nullptr;
@@ -715,7 +773,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 @end
 
-@interface IntelXeMTLDevice : MTLIOAccelDevice <MTLDevice> {
+@interface IntelXeMTLDevice : MTLIOAccelDevice <MTLDevice, IntelXePpgttDeviceBridge> {
     io_connect_t _xeUserClient;
     uint64_t _hwSubmittedBatches;
     uint64_t _rcsStateHeapVa;
@@ -846,7 +904,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         XeBlitRectWire rect {0U, 0U, 16U, 16U, ((uint32_t)r << 16) | ((uint32_t)g << 8) | b};
         [self appendHardwareBlitRect:rect];
     }
-    // Queue real Gen12 3D pipeline state batch for live RCS0 execution
+    // Queue real Gen12 3D pipeline state + 3DPRIMITIVE batch for live RCS0 execution
     IntelXe::Gen12::Gen12BatchBuilder rcsBatch;
     rcsBatch.emitPipelineSelect3D();
     if ([_device isKindOfClass:[IntelXeMTLDevice class]]) {
@@ -854,6 +912,22 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         [xeDev ensureRcs3DStateHeapInitialized];
         const uint64_t heapVa = [xeDev rcsStateHeapPpgttVa];
         if (heapVa != 0ULL && [xeDev rcsStateHeapUploaded]) {
+            // Stage N.1: If the color target is a real IOSurface or MTLTexture mapped in 48-bit PPGTT,
+            // point RT0 RENDER_SURFACE_STATE directly to its live GPU VA!
+            id<MTLTexture> colorTex = descriptor ? descriptor.colorAttachments[0].texture : nil;
+            if ([colorTex isKindOfClass:[IntelXeMTLTexture class]]) {
+                IntelXeMTLTexture *xeTex = (IntelXeMTLTexture *)colorTex;
+                const uint64_t texGpuVa = [xeTex mapIntoPpgttIfNeeded];
+                if (texGpuVa != 0ULL && xeTex.width > 0 && xeTex.height > 0) {
+                    const uint32_t pitch = (uint32_t)(((xeTex.width * 4U) + 63U) & ~63U);
+                    IntelXe::Gen12::RenderSurfaceState rt0 =
+                        IntelXe::Gen12::buildRenderSurfaceStateBGRA8(texGpuVa, (uint32_t)xeTex.width,
+                                                                     (uint32_t)xeTex.height, pitch);
+                    [xeDev uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapSurfaceStateOffset + IntelXe::Gen12::kRt0SurfaceStateOffset)
+                                             data:rt0.dw
+                                             size:sizeof(rt0.dw)];
+                }
+            }
             rcsBatch.emitStateBaseAddress(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset,
                                           heapVa + IntelXe::Gen12::kHeapSurfaceStateOffset,
                                           heapVa + IntelXe::Gen12::kHeapDynamicStateOffset,
@@ -863,9 +937,20 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                        IntelXe::Gen12::kBlendStateOffset,
                                        IntelXe::Gen12::kBindingTableOffset);
             rcsBatch.emitNullDepthBuffer();
+            rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
+            // Stage N.2: Program VF Vertex Buffer + Vertex Elements + VS/SBE/PS stages + 3DPRIMITIVE
+            rcsBatch.emitVertexBuffers(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset, 16U, 48U);
+            rcsBatch.emitVertexElementsFloat4();
+            rcsBatch.emitShaderStages(IntelXe::Gen12::kVsKernelOffset,
+                                      IntelXe::Gen12::kPsSolidKernelOffset,
+                                      false);
+            rcsBatch.emitDrawPrimitive(3U, 1U, 0U, 4U /* 3DPRIM_TRILIST */);
+        } else {
+            rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
         }
+    } else {
+        rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
     }
-    rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
     [self appendRcsBatchDwords:rcsBatch.data() count:rcsBatch.dwordCount()];
     return enc;
 }
@@ -1110,7 +1195,47 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                            size:(uint32_t)(psCompIsa.size() * sizeof(uint32_t))];
     }
 
+    // 6) Fullscreen triangle vertices (3x float4 NDC positions = 48 bytes) in General State Heap (+0xC000)
+    const float triVerts[12] = {
+        -1.0f, -1.0f, 0.0f, 1.0f,
+         3.0f, -1.0f, 0.0f, 1.0f,
+        -1.0f,  3.0f, 0.0f, 1.0f
+    };
+    ok = ok && [self uploadRcsStateAtOffset:IntelXe::Gen12::kHeapGeneralStateOffset
+                                       data:triVerts
+                                       size:sizeof(triVerts)];
+
     _rcsStateUploaded = ok;
+}
+
+- (BOOL)mapUserBuffer:(const void *)ptr size:(size_t)size outHandle:(uint64_t *)outHandle outGpuVa:(uint64_t *)outGpuVa {
+    if (_xeUserClient == IO_OBJECT_NULL || !ptr || size == 0 || !outHandle || !outGpuVa) {
+        return NO;
+    }
+    uint64_t inScalars[2] = { (uint64_t)(uintptr_t)ptr, (uint64_t)size };
+    uint64_t outScalars[2] = {};
+    uint32_t outCnt = 2;
+    kern_return_t kr = IOConnectCallScalarMethod(
+        _xeUserClient, kXeSelectorMapUserSurface,
+        inScalars, 2U,
+        outScalars, &outCnt);
+    if (kr == KERN_SUCCESS && outCnt >= 2U && outScalars[0] != 0ULL && outScalars[1] != 0ULL) {
+        *outHandle = outScalars[0];
+        *outGpuVa  = outScalars[1];
+        return YES;
+    }
+    return NO;
+}
+
+- (void)unmapUserBufferHandle:(uint64_t)handle {
+    if (_xeUserClient == IO_OBJECT_NULL || handle == 0ULL) {
+        return;
+    }
+    uint64_t inScalar = handle;
+    (void)IOConnectCallScalarMethod(
+        _xeUserClient, kXeSelectorUnmapUserSurface,
+        &inScalar, 1U,
+        nullptr, nullptr);
 }
 
 - (uint64_t)rcsStateHeapPpgttVa { return _rcsStateHeapVa; }

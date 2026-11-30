@@ -64,6 +64,10 @@ public:
     static constexpr uint64_t kRcsStateHeapPpgttVa = 0x0000000003000000ULL; // Stage M: 48 MB (64 KB 3D State & EU ISA Heap)
     static constexpr uint32_t kRcsStateHeapPages   = 16U;                   // 64 KB
     static constexpr uint32_t kRcsStateHeapBytes   = kRcsStateHeapPages * 4096U;
+    static constexpr uint64_t kUserSurfaceBaseVa   = 0x0000000010000000ULL; // Stage N.1: 256 MB base for IOSurface/MTLTexture PPGTT mappings
+    static constexpr uint32_t kMaxUserSurfaces     = 16U;                   // Up to 16 concurrent user surfaces
+    static constexpr uint32_t kUserSurfaceStride   = 0x00400000U;           // 4 MB per slot (1024 pages, 2 PT pages)
+    static constexpr uint32_t kMaxUserSurfacePages = 1024U;                 // 4 MB max per mapped surface
     static constexpr uint32_t kRingPages           = 4U;  // 16 KB Ring Buffer
     static constexpr uint32_t kMaxBatchRects  = 500U;
     static constexpr uint32_t kContextPages   = 1U + kRingPages + 1U + 2U + 2U; // HWSP + 4*Ring + Scratch + 2*BCS_LRCA + 2*RCS_LRCA = 10 pages
@@ -108,6 +112,12 @@ public:
     // and Gen12 EU ISA binaries into the 64 KB 48-bit PPGTT State Heap at kRcsStateHeapPpgttVa.
     bool uploadRcsStateHeap(uint32_t byteOffset, const void *data, uint32_t byteSize);
 
+    // Stage N.1: Maps/unmaps userspace IOSurface / MTLTexture physical pages into 48-bit PPGTT.
+    bool mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount,
+                             uint32_t &outSlot, uint64_t &outGpuVa);
+    bool unmapUserSurface(uint32_t slot);
+    uint32_t mappedUserSurfaceCount() const;
+
     uint64_t completedRcsSubmits() const { return fRcsSubmitSeq; }
     uint64_t rcsStateHeapPpgttVa() const { return fRcsHeapMemId != 0 ? kRcsStateHeapPpgttVa : 0ULL; }
     uint32_t rcsStateHeapSize() const { return fRcsHeapMemId != 0 ? kRcsStateHeapBytes : 0U; }
@@ -131,6 +141,7 @@ private:
     uint32_t              fFbStrideBytes   = 0;
     uint32_t              fSubmitSeq       = 0;
     uint32_t              fRcsSubmitSeq    = 0;
+    uint32_t              fUserSurfPages[kMaxUserSurfaces] {};
     bool                  fDoubleBuffered  = false;
     bool                  fShowingBack     = false;
     bool                  fGpuMayBeActive  = false;

@@ -304,6 +304,10 @@ void IntelXeCommandSubmit::shutdown() {
     fFbPageCount     = 0;
     fFbStrideBytes   = 0;
     fSubmitSeq       = 0;
+    fRcsSubmitSeq    = 0;
+    for (uint32_t i = 0; i < kMaxUserSurfaces; ++i) {
+        fUserSurfPages[i] = 0;
+    }
     fDoubleBuffered  = false;
     fShowingBack     = false;
     fGpuMayBeActive  = false;
@@ -825,6 +829,59 @@ bool IntelXeCommandSubmit::uploadRcsStateHeap(uint32_t byteOffset, const void *d
     memcpy(static_cast<uint8_t *>(obj->cpuVirtAddr) + byteOffset, data, byteSize);
     fMemMgr->flushCpuCache(fRcsHeapMemId);
     return true;
+}
+
+bool IntelXeCommandSubmit::mapUserSurfacePages(const uint64_t *physAddrs,
+                                               uint32_t pageCount,
+                                               uint32_t &outSlot,
+                                               uint64_t &outGpuVa) {
+    outSlot = 0;
+    outGpuVa = 0;
+    if (!fInitialized || !physAddrs || pageCount == 0 || pageCount > kMaxUserSurfacePages) {
+        return false;
+    }
+    uint32_t freeSlot = kMaxUserSurfaces;
+    for (uint32_t i = 0; i < kMaxUserSurfaces; ++i) {
+        if (fUserSurfPages[i] == 0) {
+            freeSlot = i;
+            break;
+        }
+    }
+    if (freeSlot >= kMaxUserSurfaces) {
+        return false;
+    }
+    const uint64_t va = kUserSurfaceBaseVa + static_cast<uint64_t>(freeSlot) * kUserSurfaceStride;
+    if (!fPpgtt.mapPhysicalPages(va, physAddrs, pageCount)) {
+        return false;
+    }
+    fUserSurfPages[freeSlot] = pageCount;
+    outSlot  = freeSlot + 1U; // 1-based handle
+    outGpuVa = va;
+    return true;
+}
+
+bool IntelXeCommandSubmit::unmapUserSurface(uint32_t slot) {
+    if (!fInitialized || slot == 0 || slot > kMaxUserSurfaces) {
+        return false;
+    }
+    const uint32_t idx = slot - 1U;
+    if (fUserSurfPages[idx] == 0) {
+        return false;
+    }
+    const uint64_t va = kUserSurfaceBaseVa + static_cast<uint64_t>(idx) * kUserSurfaceStride;
+    const bool ok = fPpgtt.unmapRange(va, fUserSurfPages[idx]);
+    fUserSurfPages[idx] = 0;
+    return ok;
+}
+
+uint32_t IntelXeCommandSubmit::mappedUserSurfaceCount() const {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < kMaxUserSurfaces; ++i) {
+        if (fUserSurfPages[i] != 0) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 } // namespace IntelXe

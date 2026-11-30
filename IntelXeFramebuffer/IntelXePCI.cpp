@@ -380,6 +380,21 @@ bool IntelXePCI::uploadUserRcsState(uint32_t byteOffset, const void *data, uint3
     return fBcsCtx.uploadRcsStateHeap(byteOffset, data, byteSize);
 }
 
+bool IntelXePCI::mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount,
+                                     uint32_t &outSlot, uint64_t &outGpuVa) {
+    if (!fBcsCtx.isInitialized()) {
+        return false;
+    }
+    return fBcsCtx.mapUserSurfacePages(physAddrs, pageCount, outSlot, outGpuVa);
+}
+
+bool IntelXePCI::unmapUserSurface(uint32_t slot) {
+    if (!fBcsCtx.isInitialized()) {
+        return false;
+    }
+    return fBcsCtx.unmapUserSurface(slot);
+}
+
 bool IntelXePCI::setScanoutVisible(bool showGpuSurface) {
     if (!fGopScanoutActive || !fMmio.isWritable()) {
         return false;
