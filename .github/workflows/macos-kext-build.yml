@@ -191,7 +191,7 @@ jobs:
         run: |
           mkdir -p build/IntelXeMTLDriver.bundle/Contents/MacOS
           cp IntelXeMTLDriver/Info.plist build/IntelXeMTLDriver.bundle/Contents/Info.plist
-          # Include repository root for Shared/ headers and validate current KEXT/MOCS changes.
+          # Include repository root for Shared/ headers and validate current KEXT, MOCS, and encoder lifecycle changes.
           clang++ -target x86_64-apple-macosx15.0 -std=c++17 -O2 -Wall -Wextra \
             -I. \
             -bundle -fobjc-arc \
