@@ -41,6 +41,10 @@ static void testStateCommandLengths() {
     assert(batch.data()[6] == 0x00300011U);
     assert(batch.data()[8] == 0x00000011U);
     assert(batch.data()[10] == 0x00400011U);
+    assert(batch.data()[12] == 0x00004001U);
+    assert(batch.data()[13] == 0x00004001U);
+    assert(batch.data()[14] == 0x00000001U);
+    assert(batch.data()[15] == 0x00004001U);
     assert(batch.data()[18] == 0U);
     assert(batch.data()[21] == 0U);
 
