@@ -24,13 +24,16 @@ void Gen12BatchBuilder::emitPipeControlFlush(uint64_t writeGpuVa, uint32_t immed
 
 void Gen12BatchBuilder::emitStateBaseAddress(uint64_t generalBase, uint64_t surfaceBase,
                                              uint64_t dynamicBase, uint64_t instructionBase) {
+    constexpr uint64_t kModifyEnable = 1ULL;
+    constexpr uint64_t kMocsIndexPte = 1ULL; // Tiger Lake MOCS#1: PTE-derived cache policy
+    constexpr uint64_t kBaseAddressFlags = kModifyEnable | (kMocsIndexPte << 4U);
     emit(kStateBaseAddress);
-    emit64(generalBase | 1ULL);     // DW1-2: General State Base + Modify Enable
-    emit(0U);                       // DW3: Stateless Data Port Access
-    emit64(surfaceBase | 1ULL);     // DW4-5: Surface State Base
-    emit64(dynamicBase | 1ULL);     // DW6-7: Dynamic State Base
-    emit64(0ULL);                   // DW8-9: Indirect Object Base
-    emit64(instructionBase | 1ULL); // DW10-11: Instruction Base
+    emit64(generalBase | kBaseAddressFlags);     // DW1-2: General State Base + MOCS + Modify Enable
+    emit(static_cast<uint32_t>(kMocsIndexPte << 16U)); // DW3: Stateless Data Port Access MOCS
+    emit64(surfaceBase | kBaseAddressFlags);     // DW4-5: Surface State Base + MOCS
+    emit64(dynamicBase | kBaseAddressFlags);    // DW6-7: Dynamic State Base + MOCS
+    emit64(kBaseAddressFlags);                  // DW8-9: Null Indirect Object Base + MOCS
+    emit64(instructionBase | kBaseAddressFlags);// DW10-11: Instruction Base + MOCS
     emit(0x00004001U);              // DW12: General State Buffer Size (4 pages + ModifyEnable)
     emit(0x00004001U);              // DW13: Dynamic State Buffer Size (4 pages + ModifyEnable)
     emit(0x00000001U);              // DW14: Indirect Object Buffer Size
