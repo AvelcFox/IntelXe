@@ -729,13 +729,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 static BOOL intelXeResolveTexelIndex(int64_t input, NSUInteger extent,
                                      MTLSamplerAddressMode mode, NSUInteger *output) {
-    if (extent == 0U || !output) return NO;
+    if (extent == 0U || !output ||
+        extent > static_cast<NSUInteger>(INT64_MAX)) return NO;
     const int64_t size = static_cast<int64_t>(extent);
     switch (mode) {
         case MTLSamplerAddressModeClampToEdge:
             *output = static_cast<NSUInteger>(input < 0 ? 0 : (input >= size ? size - 1 : input));
             return YES;
         case MTLSamplerAddressModeMirrorClampToEdge: {
+            if (size > (INT64_MAX / 2)) return NO;
             const int64_t mirrored = input < 0 ? -input - 1 : (input >= size ? (2 * size) - input - 1 : input);
             *output = static_cast<NSUInteger>(mirrored < 0 ? 0 : (mirrored >= size ? size - 1 : mirrored));
             return YES;
@@ -820,8 +822,9 @@ static uint32_t intelXeSampleTexture(const uint8_t *base, NSUInteger pitch,
     uint8_t *dstBase = [dst lockPixelBase:NO bytesPerRow:&dstBpr bytesPerPixel:&dstBpp];
     uint8_t *srcBase = [src lockPixelBase:YES bytesPerRow:&srcBpr bytesPerPixel:&srcBpp];
     if (dstBase && srcBase && dstBpp == 4 && srcBpp == 4 &&
-        srcBpr >= src.width * 4U && dstBpr >= dst.width * 4U &&
-        src.width > 0U && src.height > 0U && dst.width > 0U && dst.height > 0U) {
+        src.width > 0U && src.height > 0U && dst.width > 0U && dst.height > 0U &&
+        src.width <= (SIZE_MAX / 4U) && dst.width <= (SIZE_MAX / 4U) &&
+        srcBpr >= src.width * 4U && dstBpr >= dst.width * 4U) {
         NSUInteger dstW = dst.width, dstH = dst.height;
         NSUInteger srcW = src.width, srcH = src.height;
         NSUInteger vx = _hasViewport ? (NSUInteger)fmax(0.0, _viewport.originX) : 0;
