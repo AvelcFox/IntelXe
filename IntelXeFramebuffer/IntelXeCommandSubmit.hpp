@@ -149,7 +149,10 @@ private:
     bool                  fDoubleBuffered  = false;
     bool                  fShowingBack     = false;
     bool                  fGpuMayBeActive  = false;
+    bool                  fMocsInitialized = false;
     bool                  fInitialized     = false;
+
+    bool initializeRcsMocs();
 };
 
 } // namespace IntelXe
