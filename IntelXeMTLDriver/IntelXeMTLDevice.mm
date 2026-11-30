@@ -735,6 +735,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     void (^_batchSubmit)(const uint32_t *, size_t);
     void (^_resourceRetain)(id<MTLResource>);
     void (^_postSubmit)(dispatch_block_t);
+    void (^_gpuDrawRecorded)(void);
     void (^_commandFailure)(void);
     BOOL _didEndEncoding;
     BOOL _encodingFailed;
@@ -746,6 +747,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                    batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
                      postSubmit:(void (^)(dispatch_block_t))postSubmit
+                 gpuDrawRecorded:(void (^)(void))gpuDrawRecorded
                  commandFailure:(void (^)(void))commandFailure;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 - (void)markUnsupported;
@@ -763,6 +765,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                    batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
                  resourceRetain:(void (^)(id<MTLResource>))resourceRetain
                      postSubmit:(void (^)(dispatch_block_t))postSubmit
+                 gpuDrawRecorded:(void (^)(void))gpuDrawRecorded
                  commandFailure:(void (^)(void))commandFailure {
     self = [super init];
     if (self) {
@@ -771,6 +774,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _batchSubmit = [batchSubmit copy];
         _resourceRetain = [resourceRetain copy];
         _postSubmit = [postSubmit copy];
+        _gpuDrawRecorded = [gpuDrawRecorded copy];
         _commandFailure = [commandFailure copy];
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
@@ -1094,6 +1098,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         return;
     }
 
+    if (_gpuDrawRecorded) _gpuDrawRecorded();
     _batch.emitDrawPrimitive(static_cast<uint32_t>(vertexCount),
                              static_cast<uint32_t>(instanceCount),
                              static_cast<uint32_t>(vertexStart), gen12Topo);
@@ -1179,6 +1184,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _batchSubmit = nil;
         _postSubmit = nil;
         _resourceRetain = nil;
+        _gpuDrawRecorded = nil;
         _commandFailure = nil;
         return;
     }
@@ -1193,6 +1199,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     _batchSubmit = nil;
     _postSubmit = nil;
     _resourceRetain = nil;
+    _gpuDrawRecorded = nil;
     _commandFailure = nil;
 }
 
@@ -1362,12 +1369,15 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     std::vector<XeBlitRectWire> _pendingHwBlits;
     std::vector<uint32_t> _pendingRcsBatch;
     BOOL _commandEncodingFailed;
+    BOOL _hasCpuFallback;
+    BOOL _hasGpuRenderDraw;
 }
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect;
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation;
+- (void)markGpuRenderDraw;
 @end
 
 @implementation IntelXeMTLCommandBuffer
@@ -1447,11 +1457,17 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation {
     if (!operation) return;
-    if (_postSubmitOperations.count >= 64U) {
+    _hasCpuFallback = YES;
+    if (_hasGpuRenderDraw || _postSubmitOperations.count >= 64U) {
         _commandEncodingFailed = YES;
         return;
     }
     [_postSubmitOperations addObject:[operation copy]];
+}
+
+- (void)markGpuRenderDraw {
+    _hasGpuRenderDraw = YES;
+    if (_hasCpuFallback) _commandEncodingFailed = YES;
 }
 
 - (void)commit {
@@ -1541,6 +1557,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                                     postSubmit:^(dispatch_block_t operation) {
             __weak IntelXeMTLCommandBuffer *weakSelf = self;
             [weakSelf appendPostSubmitOperation:operation];
+        }
+                                                 gpuDrawRecorded:^{
+            __weak IntelXeMTLCommandBuffer *weakSelf = self;
+            [weakSelf markGpuRenderDraw];
         }
                                                 commandFailure:^{
             _commandEncodingFailed = YES;
