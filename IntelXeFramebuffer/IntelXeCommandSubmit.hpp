@@ -69,8 +69,9 @@ public:
     static constexpr uint32_t kUserSurfaceStride   = 0x00400000U;           // 4 MB per slot (1024 pages, 2 PT pages)
     static constexpr uint32_t kMaxUserSurfacePages = 1024U;                 // 4 MB max per mapped surface
     static constexpr uint32_t kRingPages           = 4U;  // 16 KB Ring Buffer
-    static constexpr uint32_t kMaxBatchRects  = 500U;
-    static constexpr uint32_t kContextPages   = 1U + kRingPages + 1U + 2U + 2U; // HWSP + 4*Ring + Scratch + 2*BCS_LRCA + 2*RCS_LRCA = 10 pages
+    static constexpr uint32_t kMaxBatchRects       = 500U;
+    static constexpr uint32_t kRcsLrcaPages        = 14U; // Gen12 Tiger Lake RCS0 LRCA = 14 pages (56 KB)
+    static constexpr uint32_t kContextPages        = 1U + kRingPages + 1U + 2U + kRcsLrcaPages; // 22 pages
 
     IntelXeCommandSubmit() = default;
     ~IntelXeCommandSubmit() = default;

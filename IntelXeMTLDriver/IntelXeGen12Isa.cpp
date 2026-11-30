@@ -79,6 +79,40 @@ EuInstruction encodeXeMovGrfImmF32(uint32_t dstReg, uint32_t execSizeLog2, float
     return i;
 }
 
+// Exact Intel Xe-LP mov (8) r<dstReg>.0<1>:ud imm32:ud
+EuInstruction encodeXeMovGrfImmU32(uint32_t dstReg, uint32_t execSizeLog2, uint32_t immVal, uint32_t swsb = 0U) {
+    EuInstruction i {};
+    setBits(i,   6,   0, kEuOpMov);
+    setBits(i,  15,   8, swsb);
+    setBits(i,  18,  16, execSizeLog2 & 0x7U);
+    setBits(i,  31,  31, 1U);
+    setBits(i,  39,  36, 0x2U);                // DST_TYPE = GEN_TYPE_UD (0b0010)
+    setBits(i,  43,  40, 0x2U);                // SRC0_TYPE = GEN_TYPE_UD (0b0010)
+    setBits(i,  46,  46, 1U);                  // SRC0_IS_IMM = 1
+    setBits(i,  49,  48, 1U);                  // DST_HSTRIDE = 1
+    setBits(i,  63,  50, encodeDirectOperand(true, dstReg, 0U));
+    setBits(i, 127,  96, immVal);
+    return i;
+}
+
+// Exact Intel Xe-LP mov (8) r<dstReg>.0<1>:ud r<srcReg>.0<8;8,1>:ud
+EuInstruction encodeXeMovGrfToGrfU32(uint32_t dstReg, uint32_t srcReg, uint32_t execSizeLog2, uint32_t swsb = 0U) {
+    EuInstruction i {};
+    setBits(i,   6,   0, kEuOpMov);
+    setBits(i,  15,   8, swsb);
+    setBits(i,  18,  16, execSizeLog2 & 0x7U);
+    setBits(i,  31,  31, 1U);                  // NO_MASK
+    setBits(i,  39,  36, 0x2U);                // DST_TYPE = GEN_TYPE_UD
+    setBits(i,  43,  40, 0x2U);                // SRC0_TYPE = GEN_TYPE_UD
+    setBits(i,  49,  48, 1U);                  // DST_HSTRIDE = 1
+    setBits(i,  63,  50, encodeDirectOperand(true, dstReg, 0U));
+    setBits(i,  65,  64, 1U);                  // SRC0_HSTRIDE = 1
+    setBits(i,  79,  66, encodeDirectOperand(true, srcReg, 0U));
+    setBits(i,  83,  81, 3U);                  // SRC0_WIDTH = 8 (cvt(8)-1 = 3)
+    setBits(i,  87,  84, 4U);                  // SRC0_VSTRIDE = 8 (cvt(8) = 4)
+    return i;
+}
+
 // Exact Intel Xe-LP (Gen12 / Tiger Lake) send (execSize) null r<src0Reg> null exDesc msgDesc {EOT}
 // Verified against Mesa src/intel/compiler/gen/xe.json & gen_encoding.cpp
 EuInstruction encodeXeSendEot(uint32_t sfid, uint32_t execSizeLog2, uint32_t src0Reg,
@@ -116,8 +150,10 @@ RenderSurfaceState buildRenderSurfaceStateBGRA8(uint64_t gpuVa, uint32_t width,
                                                 uint32_t height, uint32_t pitchBytes) {
     RenderSurfaceState st {};
     // DW0: SurfaceType = SURFTYPE_2D (1 << 29), SurfaceFormat = B8G8R8A8_UNORM (0x0C0 << 18),
-    //      TileMode = LINEAR (0 << 12), HorizontalAlign = 4 (1 << 16), VerticalAlign = 4 (1 << 14)
+    //      TileMode = LINEAR (0 << 12), HorizontalAlign = 4 (1 << 14), VerticalAlign = 4 (1 << 16)
     st.dw[0] = (1U << 29) | (0x0C0U << 18) | (1U << 16) | (1U << 14);
+    // DW1: MOCS = 2 (Uncached, nonzero required on Gen12!) in [30:24]
+    st.dw[1] = (2U << 24);
     // DW2: Height-1 in [29:16], Width-1 in [13:0]
     const uint32_t w = (width > 0U ? width - 1U : 0U) & 0x3FFFU;
     const uint32_t h = (height > 0U ? height - 1U : 0U) & 0x3FFFU;
@@ -134,27 +170,41 @@ RenderSurfaceState buildRenderSurfaceStateBGRA8(uint64_t gpuVa, uint32_t width,
 
 std::vector<uint32_t> assembleGen12PassThroughVs() {
     std::vector<uint32_t> code;
-    code.reserve(8);
-    // Minimal clean URB SIMD8 Write + EOT (SFID_URB = 6)
-    appendInst(code, encodeXeNop());
-    // msgDesc: mlen=3 (r4..r6), rlen=0, header=1, URB_WRITE_SIMD8 (opcode 7)
-    const uint32_t urbDesc = (3U << 25) | (1U << 19) | 7U;
-    appendInst(code, encodeXeSendEot(kSfidUrb, 3U /* SIMD8 */, 4U, urbDesc, 0U, 0x00U));
+    code.reserve(44);
+    // SIMD8 Vertex Shader (DispatchGRFStart=2, 2 Vertex Elements: [Header(r2..r5), Pos(r6..r9)]):
+    //   r1 = URB handles
+    //   VUE layout (32 bytes = 8 dwords = 8 GRFs in SIMD8):
+    //     r10      = URB handles (r1)
+    //     r11..r14 = VUE Header DW0..3 = 0
+    //     r15..r18 = VUE Pos X,Y,Z,W = r6..r9
+    appendInst(code, encodeXeMovGrfToGrfU32(10U, 1U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfImmU32(11U, 3U, 0U, 0x00U));
+    appendInst(code, encodeXeMovGrfImmU32(12U, 3U, 0U, 0x00U));
+    appendInst(code, encodeXeMovGrfImmU32(13U, 3U, 0U, 0x00U));
+    appendInst(code, encodeXeMovGrfImmU32(14U, 3U, 0U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(15U, 6U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(16U, 7U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(17U, 8U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(18U, 9U, 3U, 0x00U));
+    // msgDesc: mlen=9 (r10..r18), rlen=0, header=1, URB_WRITE_SIMD8 (opcode 7)
+    const uint32_t urbDesc = (9U << 25) | (1U << 19) | 7U;
+    appendInst(code, encodeXeSendEot(kSfidUrb, 3U /* SIMD8 */, 10U, urbDesc, 0U, 0x01U));
     return code;
 }
 
 std::vector<uint32_t> assembleGen12SolidColorPs(float r, float g, float b, float a) {
     std::vector<uint32_t> code;
     code.reserve(24);
-    // SIMD8 Pixel Shader: load RGBA into r112..r115, then emit DP_RC Render Target Write (BTI=0, LastRT=1, EOT)
-    appendInst(code, encodeXeMovGrfImmF32(112U, 3U /* SIMD8 */, r, 0x00U));
-    appendInst(code, encodeXeMovGrfImmF32(113U, 3U /* SIMD8 */, g, 0x00U));
-    appendInst(code, encodeXeMovGrfImmF32(114U, 3U /* SIMD8 */, b, 0x00U));
-    appendInst(code, encodeXeMovGrfImmF32(115U, 3U /* SIMD8 */, a, 0x00U));
-    // msgDesc: mlen=4 (bits 28:25), rlen=0, header=0, msg_type=12 (RT Write, bits 17:14),
-    //          LastRT=1 (bit 12), msg_ctrl=4 (SIMD8_SINGLE_SOURCE_SUBSPAN01, bits 10:8), BTI=0
-    const uint32_t rtWriteDesc = (4U << 25) | (12U << 14) | (1U << 12) | (4U << 8) | 0U;
-    appendInst(code, encodeXeSendEot(kSfidRenderCache, 3U /* SIMD8 */, 112U, rtWriteDesc, 0U, 0x01U));
+    // SIMD16 Pixel Shader (Tiger Lake native): load RGBA into r112..r119 (2 GRFs per channel)
+    // and emit DP_RC Render Target Write (SIMD16_SINGLE_SOURCE=0, mlen=8, BTI=0, LastRT=1, EOT)
+    appendInst(code, encodeXeMovGrfImmF32(112U, 4U /* SIMD16 */, r, 0x00U));
+    appendInst(code, encodeXeMovGrfImmF32(114U, 4U /* SIMD16 */, g, 0x00U));
+    appendInst(code, encodeXeMovGrfImmF32(116U, 4U /* SIMD16 */, b, 0x00U));
+    appendInst(code, encodeXeMovGrfImmF32(118U, 4U /* SIMD16 */, a, 0x00U));
+    // msgDesc: mlen=8 (bits 28:25), rlen=0, header=0, msg_type=12 (RT Write, bits 17:14),
+    //          LastRT=1 (bit 12), msg_ctrl=0 (SIMD16_SINGLE_SOURCE, bits 10:8), BTI=0
+    const uint32_t rtWriteDesc = (8U << 25) | (12U << 14) | (1U << 12) | (0U << 8) | 0U;
+    appendInst(code, encodeXeSendEot(kSfidRenderCache, 4U /* SIMD16 */, 112U, rtWriteDesc, 0U, 0x01U));
     return code;
 }
 
