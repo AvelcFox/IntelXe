@@ -1808,7 +1808,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
             [weakSelf appendRcsBatchDwords:dwords count:count];
         }
                                                 resourceRetain:^(id<MTLResource> resource) {
-            if (resource) {
+            if (resource && weakSelf) {
                 [weakSelf->_retainedResources addObject:resource];
             }
         }
