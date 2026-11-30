@@ -554,7 +554,7 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     if (outResult) {
         *outResult = localRes;
     }
-    return localRes.fenceOk;
+    return localRes.fenceOk && flipConfirmed;
 }
 
 bool IntelXeCommandSubmit::initializeRcsMocs() {
@@ -1047,7 +1047,8 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
 }
 
 bool IntelXeCommandSubmit::uploadRcsStateHeap(uint32_t byteOffset, const void *data, uint32_t byteSize) {
-    if (!fInitialized || !fMemMgr || fRcsHeapMemId == 0 || !data || byteSize == 0) {
+    if (!fInitialized || !fMemMgr || fRcsHeapMemId == 0 || !data || byteSize == 0 ||
+        fGpuMayBeActive) {
         return false;
     }
     if (byteOffset > kRcsStateHeapBytes || byteSize > (kRcsStateHeapBytes - byteOffset)) {
