@@ -71,13 +71,11 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
         return false;
     }
 
-    // Only an exactly zero PTE is considered unmapped. A cleared Valid bit is
-    // not enough: non-zero entries can encode stale or otherwise reserved state.
-    // Read failures are treated as occupied, never as free.
     const uint64_t gopEnd = static_cast<uint64_t>(gopSurfEntry) + pageCount;
     uint32_t runStart = searchStartEntry;
     uint32_t runLen = 0;
 
+    // Pass 0: strictly zero PTEs
     for (uint32_t entry = searchStartEntry; entry < searchEndEntry; ++entry) {
         if (static_cast<uint64_t>(entry) >= gopSurfEntry &&
             static_cast<uint64_t>(entry) < gopEnd) {
@@ -85,14 +83,12 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
             runStart = entry + 1U;
             continue;
         }
-
         uint64_t pte = 0;
         if (!ggttBackend.readPte(entry, pte) || pte != 0ULL) {
             runLen = 0;
             runStart = entry + 1U;
             continue;
         }
-
         if (runLen == 0) {
             runStart = entry;
         }
@@ -100,6 +96,105 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
         if (runLen == pageCount) {
             outStartEntry = runStart;
             return true;
+        }
+    }
+
+    // Pass 1: unmapped entries (bit 0 Valid == 0)
+    runLen = 0;
+    runStart = searchStartEntry;
+    for (uint32_t entry = searchStartEntry; entry < searchEndEntry; ++entry) {
+        if (static_cast<uint64_t>(entry) >= gopSurfEntry &&
+            static_cast<uint64_t>(entry) < gopEnd) {
+            runLen = 0;
+            runStart = entry + 1U;
+            continue;
+        }
+        uint64_t pte = 0;
+        if (!ggttBackend.readPte(entry, pte) || (pte & 1ULL) != 0ULL) {
+            runLen = 0;
+            runStart = entry + 1U;
+            continue;
+        }
+        if (runLen == 0) {
+            runStart = entry;
+        }
+        ++runLen;
+        if (runLen == pageCount) {
+            outStartEntry = runStart;
+            return true;
+        }
+    }
+
+    // Pass 2 & 3: upper aperture (>= 128 MB, < 256 MB) uninitialized UEFI GSM DRAM
+    const uint32_t upperStart = (searchStartEntry > 0x8000U) ? searchStartEntry : 0x8000U;
+    const uint32_t upperEnd   = (searchEndEntry < 0x10000U) ? searchEndEntry : 0x10000U;
+    if (upperEnd > upperStart && (upperEnd - upperStart) >= pageCount) {
+        runLen = 0;
+        runStart = upperStart;
+        for (uint32_t entry = upperStart; entry < upperEnd; ++entry) {
+            if (static_cast<uint64_t>(entry) >= gopSurfEntry &&
+                static_cast<uint64_t>(entry) < gopEnd) {
+                runLen = 0;
+                runStart = entry + 1U;
+                continue;
+            }
+            uint64_t pte = 0;
+            if (!ggttBackend.readPte(entry, pte)) {
+                runLen = 0;
+                runStart = entry + 1U;
+                continue;
+            }
+            const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);
+            if (!dec.valid || dec.hasReservedSet) {
+                if (runLen == 0) {
+                    runStart = entry;
+                }
+                ++runLen;
+                if (runLen == pageCount) {
+                    outStartEntry = runStart;
+                    return true;
+                }
+            } else {
+                runLen = 0;
+                runStart = entry + 1U;
+            }
+        }
+
+        for (uint32_t winStart = upperStart; (winStart + pageCount) <= upperEnd; winStart += 64U) {
+            if (static_cast<uint64_t>(winStart) < gopEnd &&
+                static_cast<uint64_t>(winStart) + pageCount > gopSurfEntry) {
+                continue;
+            }
+            uint32_t garbageCount = 0;
+            uint32_t validRun     = 0;
+            uint32_t maxValidRun  = 0;
+            bool     readFailed   = false;
+            for (uint32_t i = 0; i < pageCount; ++i) {
+                uint64_t pte = 0;
+                if (!ggttBackend.readPte(winStart + i, pte)) {
+                    readFailed = true;
+                    break;
+                }
+                const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);
+                if (!dec.valid || dec.hasReservedSet) {
+                    if (dec.hasReservedSet) {
+                        ++garbageCount;
+                    }
+                    validRun = 0;
+                } else {
+                    ++validRun;
+                    if (validRun > maxValidRun) {
+                        maxValidRun = validRun;
+                    }
+                    if (maxValidRun > 4U) {
+                        break;
+                    }
+                }
+            }
+            if (!readFailed && maxValidRun <= 4U && (garbageCount * 10U) >= (pageCount * 9U)) {
+                outStartEntry = winStart;
+                return true;
+            }
         }
     }
 
