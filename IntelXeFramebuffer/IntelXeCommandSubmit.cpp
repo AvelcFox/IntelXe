@@ -312,6 +312,7 @@ void IntelXeCommandSubmit::shutdown() {
     fDoubleBuffered  = false;
     fShowingBack     = false;
     fGpuMayBeActive  = false;
+    fMocsInitialized = false;
     fInitialized     = false;
 }
 
@@ -521,6 +522,22 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     return localRes.fenceOk;
 }
 
+bool IntelXeCommandSubmit::initializeRcsMocs() {
+    if (fMocsInitialized) return true;
+    if (!fMmio || !fMmio->isWritable()) return false;
+
+    // Tiger Lake MOCS#1 is the PTE-derived policy used by the Gen12 SBA.
+    // Index 0 is reserved; initialize it to the same safe fallback.
+    const bool mocs0 = fMmio->write32(Regs::kGen12GlobalMocs0,
+                                      Regs::kGen12MocsPteControl);
+    const bool mocs1 = fMmio->write32(Regs::kGen12GlobalMocs1,
+                                      Regs::kGen12MocsPteControl);
+    const bool l3cc = fMmio->write32(Regs::kGen9LncfcMocs0,
+                                    Regs::kGen12MocsPteL3ccPair);
+    fMocsInitialized = mocs0 && mocs1 && l3cc;
+    return fMocsInitialized;
+}
+
 bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     outResult = {};
     if (!fInitialized || !fMmio || !fMemMgr || !fMmio->isWritable()) {
@@ -612,6 +629,12 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
         if (fwRn) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9); }
         if (fwGt) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9); }
         outResult.failureReason = "forcewake_render_failed";
+        return false;
+    }
+    if (!initializeRcsMocs()) {
+        outResult.failureReason = "rcs_mocs_init_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
         return false;
     }
 
@@ -781,6 +804,13 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         if (fwRn) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9); }
         if (fwGt) { IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9); }
         localRes.failureReason = "forcewake_render_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (!initializeRcsMocs()) {
+        localRes.failureReason = "rcs_mocs_init_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
         if (outResult) { *outResult = localRes; }
         return false;
     }
