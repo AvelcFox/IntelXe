@@ -158,16 +158,31 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
             const uint64_t byteSize = arguments->scalarInput[1];
             const uint64_t maxBytes =
                 static_cast<uint64_t>(IntelXe::IntelXeCommandSubmit::kMaxUserSurfacePages) * 4096ULL;
-            if (userAddr == 0ULL || byteSize == 0ULL || byteSize > maxBytes) {
+            if (userAddr < 0x1000ULL || byteSize == 0ULL || byteSize > maxBytes) {
                 return kIOReturnBadArgument;
             }
-            const uint64_t pageOffset  = userAddr & 0xFFFULL;
+
+            // Do all range arithmetic with explicit overflow checks before passing
+            // the range to IOMemoryDescriptor. A wrapped end address could otherwise
+            // describe a different task mapping than the caller requested.
+            const uint64_t pageOffset = userAddr & 0xFFFULL;
             const uint64_t alignedAddr = userAddr & ~0xFFFULL;
-            const uint64_t alignedLen  = (byteSize + pageOffset + 0xFFFULL) & ~0xFFFULL;
-            const uint32_t pageCount   = static_cast<uint32_t>(alignedLen >> 12);
-            if (pageCount == 0 || pageCount > IntelXe::IntelXeCommandSubmit::kMaxUserSurfacePages) {
+            if (byteSize > (UINT64_MAX - pageOffset) ||
+                (byteSize + pageOffset) > (UINT64_MAX - 0xFFFULL)) {
                 return kIOReturnBadArgument;
             }
+            const uint64_t coveredBytes = byteSize + pageOffset;
+            const uint64_t alignedLen = (coveredBytes + 0xFFFULL) & ~0xFFFULL;
+            if (alignedAddr > (UINT64_MAX - alignedLen) ||
+                alignedLen == 0ULL || alignedLen > maxBytes) {
+                return kIOReturnBadArgument;
+            }
+            const uint64_t pageCount64 = alignedLen >> 12;
+            if (pageCount64 == 0ULL ||
+                pageCount64 > IntelXe::IntelXeCommandSubmit::kMaxUserSurfacePages) {
+                return kIOReturnBadArgument;
+            }
+            const uint32_t pageCount = static_cast<uint32_t>(pageCount64);
 
             uint32_t clientSlot = kMaxClientSurfaces;
             for (uint32_t i = 0; i < kMaxClientSurfaces; ++i) {
@@ -208,15 +223,24 @@ IOReturn IntelXeUserClient::externalMethod(uint32_t selector,
                 IOByteCount segLen = 0;
                 const IOPhysicalAddress segPhys =
                     desc->getPhysicalSegment(offset, &segLen, kIOMemoryMapperNone);
-                if (segPhys == 0 || segLen < 4096U || (segPhys & 0xFFFULL) != 0ULL) {
+                if (segPhys == 0 || segLen < 4096U ||
+                    (segPhys & 0xFFFULL) != 0ULL ||
+                    (segLen & 0xFFFULL) != 0ULL ||
+                    segLen > (alignedLen - offset)) {
                     physOk = false;
                     break;
                 }
-                const uint32_t segPages = static_cast<uint32_t>(segLen >> 12);
-                for (uint32_t s = 0; s < segPages && pageIdx < pageCount; ++s) {
-                    physPages[pageIdx++] = static_cast<uint64_t>(segPhys) + (static_cast<uint64_t>(s) << 12);
+                const uint64_t segPages64 = segLen >> 12;
+                if (segPages64 > static_cast<uint64_t>(pageCount - pageIdx)) {
+                    physOk = false;
+                    break;
                 }
-                offset += static_cast<IOByteCount>(segPages) << 12;
+                const uint32_t segPages = static_cast<uint32_t>(segPages64);
+                for (uint32_t s = 0; s < segPages; ++s) {
+                    physPages[pageIdx++] = static_cast<uint64_t>(segPhys) +
+                                            (static_cast<uint64_t>(s) << 12);
+                }
+                offset += segLen;
             }
             if (pageIdx != pageCount) {
                 physOk = false;
