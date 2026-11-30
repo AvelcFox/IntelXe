@@ -1757,9 +1757,38 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                              error:(NSError * _Nullable __autoreleasing *)error {
-    if (error) {
-        *error = nil;
+    if (error) *error = nil;
+    const auto fail = ^id<MTLRenderPipelineState>(NSInteger code, NSString *message) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline"
+                                         code:code
+                                     userInfo:@{NSLocalizedDescriptionKey: message}];
+        }
+        return nil;
+    };
+    if (!descriptor || !descriptor.vertexFunction || !descriptor.fragmentFunction) {
+        return fail(1, @"IntelXe requires both a vertex and fragment function.");
     }
+    if (descriptor.vertexFunction.functionType != MTLFunctionTypeVertex ||
+        descriptor.fragmentFunction.functionType != MTLFunctionTypeFragment) {
+        return fail(2, @"The supplied Metal functions do not match the required shader stages.");
+    }
+    if (descriptor.sampleCount != 1U) {
+        return fail(3, @"Multisample render pipelines are not supported.");
+    }
+    if (descriptor.colorAttachments[0].pixelFormat != MTLPixelFormatBGRA8Unorm) {
+        return fail(4, @"The current Gen12 render path supports BGRA8Unorm color attachments only.");
+    }
+    if (descriptor.colorAttachments[0].blendingEnabled ||
+        descriptor.depthAttachmentPixelFormat != MTLPixelFormatInvalid ||
+        descriptor.stencilAttachmentPixelFormat != MTLPixelFormatInvalid ||
+        descriptor.alphaToCoverageEnabled || descriptor.alphaToOneEnabled) {
+        return fail(5, @"Blending, depth/stencil attachments, and alpha-to-coverage are not implemented.");
+    }
+    if (descriptor.vertexDescriptor != nil) {
+        return fail(6, @"Custom vertex descriptors are not implemented; the current path accepts float4 position data.");
+    }
+
     IntelXeMTLRenderPipelineState *pso = [IntelXeMTLRenderPipelineState new];
     pso.device = self;
     pso.label = descriptor.label ?: @"IntelXeGen12PSO";
