@@ -90,6 +90,26 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             return false;
         }
 
+        // The current Metal path owns a single 64 KB state heap at 48 MB.
+        // Do not let a caller redirect state fetches into arbitrary PPGTT VAs.
+        if (header == kRcsStateBaseAddress &&
+            (dwords[offset + 1U] != 0x0300C011U || dwords[offset + 2U] != 0U ||
+             dwords[offset + 3U] != 0x00010000U ||
+             dwords[offset + 4U] != 0x03000011U || dwords[offset + 5U] != 0U ||
+             dwords[offset + 6U] != 0x03004011U || dwords[offset + 7U] != 0U ||
+             dwords[offset + 8U] != 0x00000011U || dwords[offset + 9U] != 0U ||
+             dwords[offset + 10U] != 0x03008011U || dwords[offset + 11U] != 0U ||
+             dwords[offset + 12U] != 0x00004001U ||
+             dwords[offset + 13U] != 0x00004001U ||
+             dwords[offset + 14U] != 0x00000001U ||
+             dwords[offset + 15U] != 0x00004001U ||
+             dwords[offset + 16U] != 0U || dwords[offset + 17U] != 0U ||
+             dwords[offset + 18U] != 0U ||
+             dwords[offset + 19U] != 0U || dwords[offset + 20U] != 0U ||
+             dwords[offset + 21U] != 0U)) {
+            return false;
+        }
+
         offset += packetDwords;
     }
     return offset == dwordCount;
