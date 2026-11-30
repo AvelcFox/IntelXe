@@ -1964,10 +1964,10 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         if (registered) [weakSelf endEncoder];
     };
     enc.commandFailure = ^{
-        _commandEncodingFailed = YES;
+        if (weakSelf) weakSelf->_commandEncodingFailed = YES;
     };
     enc.operationAllowed = ^{
-        return [self recordCpuBlitOperation];
+        return weakSelf ? [weakSelf recordCpuBlitOperation] : NO;
     };
     return enc;
 }
