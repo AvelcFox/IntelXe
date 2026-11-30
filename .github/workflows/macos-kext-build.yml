@@ -12,6 +12,7 @@ on:
       - IntelXeMTLDriver/**
       - tools/IntelXeTriangleApp/**
       - scripts/**
+      - tests/**
   workflow_dispatch:
 
 concurrency:
@@ -175,6 +176,16 @@ jobs:
             build/IntelXeFramebuffer.kext/Contents/MacOS/IntelXeFramebuffer \
             build/IntelXeFramebuffer.kext/Contents/Info.plist \
             2>/dev/null > build/checksums.sha256 || true
+
+      - name: 8a. Build and run host-side Gen12 validation tests
+        if: success()
+        run: |
+          clang++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -I. \
+            tests/test_gen12_pipeline.cpp \
+            IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
+            IntelXeMTLDriver/IntelXeGen12Isa.cpp \
+            -o build/test_gen12_pipeline
+          ./build/test_gen12_pipeline
 
       - name: 8b. Build IntelXeTriangleApp (userspace GPU demo)
         if: success()
