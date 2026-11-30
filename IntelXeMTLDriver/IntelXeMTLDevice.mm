@@ -535,7 +535,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 @implementation IntelXeMTLLibrary
 - (NSArray<NSString *> *)functionNames {
-    return _parsedFunctionNames.count > 0 ? _parsedFunctionNames : @[@"vertex_main", @"fragment_main", @"compute_main"];
+    return _parsedFunctionNames ?: @[];
 }
 - (NSArray<NSString *> *)externFunctionNames { return @[]; }
 - (NSString *)installName { return nil; }
@@ -1800,20 +1800,21 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (IntelXeMTLLibrary *)libraryFromNSData:(NSData *)nsData label:(NSString *)label {
+    if (!nsData || nsData.length == 0U) return nil;
+    IntelXe::Gen12::MetalLibrarySummary sum =
+        IntelXe::Gen12::inspectMetalBinary(nsData.bytes, nsData.length);
+    if (!sum.isMetallib || sum.functionNames.empty()) return nil;
+
     IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
     lib.device = self;
     lib.label = label ?: @"IntelXeBinaryLibrary";
-    if (nsData && nsData.length > 0) {
-        IntelXe::Gen12::MetalLibrarySummary sum =
-            IntelXe::Gen12::inspectMetalBinary(nsData.bytes, nsData.length);
-        if (!sum.functionNames.empty()) {
-            NSMutableArray<NSString *> *arr = [NSMutableArray arrayWithCapacity:sum.functionNames.size()];
-            for (const auto &fn : sum.functionNames) {
-                [arr addObject:[NSString stringWithUTF8String:fn.c_str()]];
-            }
-            lib.parsedFunctionNames = arr;
-        }
+    NSMutableArray<NSString *> *arr = [NSMutableArray arrayWithCapacity:sum.functionNames.size()];
+    for (const auto &fn : sum.functionNames) {
+        NSString *name = [NSString stringWithUTF8String:fn.c_str()];
+        if (name.length > 0U) [arr addObject:name];
     }
+    if (arr.count == 0U) return nil;
+    lib.parsedFunctionNames = arr;
     return lib;
 }
 
@@ -1821,22 +1822,31 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
     lib.device = self;
     lib.label = @"IntelXeDefaultLibrary";
+    lib.parsedFunctionNames = @[@"vertex_main", @"fragment_main"];
     return lib;
 }
 
 - (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError * _Nullable __autoreleasing *)error {
     (void)source; (void)options;
-    if (error) *error = nil;
-    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
-    lib.device = self;
-    lib.label = @"IntelXeSourceLibrary";
-    return lib;
+    if (error) {
+        *error = [NSError errorWithDomain:@"IntelXeMTLLibrary"
+                                     code:10
+                                 userInfo:@{NSLocalizedDescriptionKey:
+                                     @"Metal source compilation is not implemented; provide a supported precompiled metallib."}];
+    }
+    return nil;
 }
 
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
     NSData *nsData = (NSData *)data;
-    return [self libraryFromNSData:nsData label:@"IntelXeDataLibrary"];
+    IntelXeMTLLibrary *lib = [self libraryFromNSData:nsData label:@"IntelXeDataLibrary"];
+    if (!lib && error) {
+        *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:11
+                                 userInfo:@{NSLocalizedDescriptionKey:
+                                     @"The supplied data is not a metallib with a function list understood by this prototype."}];
+    }
+    return lib;
 }
 
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError * _Nullable __autoreleasing *)error {
