@@ -32,4 +32,27 @@ inline bool getRcsBatchPayloadDwordCount(const uint32_t *dwords,
     return true;
 }
 
+// RCS submission appends MI_STORE_DATA_IMM (4 DWORDs), PIPE_CONTROL
+// (6 DWORDs), and at most one alignment NOOP to the copied payload.
+inline bool getRcsBatchRingDwordCount(uint32_t payloadDwordCount,
+                                      uint32_t ringCapacityDwords,
+                                      uint32_t &outRingDwords) {
+    outRingDwords = 0U;
+    if (payloadDwordCount == 0U ||
+        payloadDwordCount > kRcsMaxBatchDwords ||
+        ringCapacityDwords < 10U) {
+        return false;
+    }
+
+    uint32_t required = payloadDwordCount + 10U;
+    if ((required & 1U) != 0U) {
+        ++required;
+    }
+    if (required > ringCapacityDwords) {
+        return false;
+    }
+    outRingDwords = required;
+    return true;
+}
+
 } // namespace IntelXe
