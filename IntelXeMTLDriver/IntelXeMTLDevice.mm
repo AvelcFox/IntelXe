@@ -542,6 +542,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, assign) MTLFunctionType functionType;
+@property (nonatomic, assign) BOOL builtinShader;
 @end
 
 @implementation IntelXeMTLFunction
@@ -554,6 +555,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) NSArray<NSString *> *parsedFunctionNames;
+@property (nonatomic, assign) BOOL supportsBuiltinShaders;
 @end
 
 @implementation IntelXeMTLLibrary
@@ -569,7 +571,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (!functionName || ![_parsedFunctionNames containsObject:functionName]) return nil;
     IntelXeMTLFunction *fn = [IntelXeMTLFunction new];
     fn.device = _device;
-    fn.name = functionName ?: @"main";
+    fn.name = functionName;
+    fn.builtinShader = self.supportsBuiltinShaders;
     if ([fn.name containsString:@"vert"] || [fn.name containsString:@"vs"]) {
         fn.functionType = MTLFunctionTypeVertex;
     } else if ([fn.name containsString:@"frag"] || [fn.name containsString:@"fs"] || [fn.name containsString:@"ps"]) {
@@ -1868,6 +1871,14 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
             userInfo:@{NSLocalizedDescriptionKey: @"IntelXe requires both a vertex and fragment function."}];
         return nil;
     }
+    if (![descriptor.vertexFunction isKindOfClass:[IntelXeMTLFunction class]] ||
+        ![descriptor.fragmentFunction isKindOfClass:[IntelXeMTLFunction class]] ||
+        !((IntelXeMTLFunction *)descriptor.vertexFunction).builtinShader ||
+        !((IntelXeMTLFunction *)descriptor.fragmentFunction).builtinShader) {
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:7
+            userInfo:@{NSLocalizedDescriptionKey: @"Only the prototype's built-in shader functions are executable; metallib/AIR translation is not implemented."}];
+        return nil;
+    }
     if (descriptor.vertexFunction.functionType != MTLFunctionTypeVertex ||
         descriptor.fragmentFunction.functionType != MTLFunctionTypeFragment) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:2
@@ -1931,6 +1942,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
     lib.device = self;
     lib.label = @"IntelXeDefaultLibrary";
+    lib.supportsBuiltinShaders = YES;
     lib.parsedFunctionNames = @[@"vertex_main", @"fragment_main"];
     return lib;
 }
