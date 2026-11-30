@@ -814,6 +814,11 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         if (outResult) { *outResult = localRes; }
         return false;
     }
+    if (!validateRcsBatchCommands(dwords, payloadDwordCount)) {
+        localRes.failureReason = "unsupported_rcs_command";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
     const uint32_t ringCapacityDwords =
         (kRingPages * kGgttPageSize) / static_cast<uint32_t>(sizeof(uint32_t));
     uint32_t expectedRingDwords = 0U;
