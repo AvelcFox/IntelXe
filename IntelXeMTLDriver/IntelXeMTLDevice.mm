@@ -761,8 +761,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (buffer && self.commandFailure) self.commandFailure();
 }
 - (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    (void)length; (void)index;
-    if (bytes && self.commandFailure) self.commandFailure();
+    (void)bytes; (void)index;
+    if (length > 0U && self.commandFailure) self.commandFailure();
 }
 - (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     (void)index;
@@ -772,6 +772,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)index;
     if (sampler && self.commandFailure) self.commandFailure();
 }
+- (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index {
+    (void)index;
+    if (length > 0U && self.commandFailure) self.commandFailure();
+}
 - (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
     (void)threadgroupsPerGrid; (void)threadsPerThreadgroup;
     if (self.commandFailure) self.commandFailure();
@@ -780,7 +784,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)threadsPerGrid; (void)threadsPerThreadgroup;
     if (self.commandFailure) self.commandFailure();
 }
-- (void)endEncoding {}
+- (void)endEncoding {
+    if (_didEndEncoding) return;
+    _didEndEncoding = YES;
+    if (self.encoderEnded) self.encoderEnded();
+}
 @end
 
 // ============================================================================
