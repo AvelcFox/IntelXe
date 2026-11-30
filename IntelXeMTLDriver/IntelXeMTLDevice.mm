@@ -1034,6 +1034,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) void (^commandFailure)(void);
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
 
@@ -1050,6 +1051,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
     if (!buffer || !buffer.contents || range.location > buffer.length ||
         range.length > (buffer.length - range.location)) {
+        if (self.commandFailure) self.commandFailure();
         return;
     }
     memset((uint8_t *)buffer.contents + range.location, value, range.length);
@@ -1066,6 +1068,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         size > (sourceBuffer.length - sourceOffset) ||
         destinationOffset > destinationBuffer.length ||
         size > (destinationBuffer.length - destinationOffset)) {
+        if (self.commandFailure) self.commandFailure();
         return;
     }
     memmove((uint8_t *)destinationBuffer.contents + destinationOffset,
@@ -1082,31 +1085,62 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
        destinationSlice:(NSUInteger)destinationSlice
        destinationLevel:(NSUInteger)destinationLevel
       destinationOrigin:(MTLOrigin)destinationOrigin {
-    (void)sourceSlice; (void)sourceLevel; (void)destinationSlice; (void)destinationLevel;
-    if (![sourceTexture isKindOfClass:[IntelXeMTLTexture class]] ||
+    if (sourceSlice != 0U || sourceLevel != 0U ||
+        destinationSlice != 0U || destinationLevel != 0U ||
+        ![sourceTexture isKindOfClass:[IntelXeMTLTexture class]] ||
         ![destinationTexture isKindOfClass:[IntelXeMTLTexture class]]) {
+        if (self.commandFailure) self.commandFailure();
         return;
     }
     IntelXeMTLTexture *src = (IntelXeMTLTexture *)sourceTexture;
     IntelXeMTLTexture *dst = (IntelXeMTLTexture *)destinationTexture;
-    NSUInteger sBpr = 0, sBpp = 0, dBpr = 0, dBpp = 0;
-    uint8_t *sBase = [src lockPixelBase:YES bytesPerRow:&sBpr bytesPerPixel:&sBpp];
-    uint8_t *dBase = (src == dst) ? sBase : [dst lockPixelBase:NO bytesPerRow:&dBpr bytesPerPixel:&dBpp];
-    if (src == dst) { dBpr = sBpr; dBpp = sBpp; }
-    if (sBase && dBase && sBpp == dBpp && sBpp > 0) {
-        NSUInteger rowBytes = sourceSize.width * sBpp;
-        for (NSUInteger y = 0; y < sourceSize.height; ++y) {
-            if (sourceOrigin.y + y >= src.height || destinationOrigin.y + y >= dst.height) break;
+    if (sourceOrigin.x > src.width || sourceOrigin.y > src.height ||
+        sourceSize.width > (src.width - sourceOrigin.x) ||
+        sourceSize.height > (src.height - sourceOrigin.y) ||
+        destinationOrigin.x > dst.width || destinationOrigin.y > dst.height ||
+        sourceSize.width > (dst.width - destinationOrigin.x) ||
+        sourceSize.height > (dst.height - destinationOrigin.y)) {
+        if (self.commandFailure) self.commandFailure();
+        return;
+    }
+
+    NSUInteger sBpr = 0U, sBpp = 0U, dBpr = 0U, dBpp = 0U;
+    const BOOL sameTexture = (src == dst);
+    uint8_t *sBase = [src lockPixelBase:sameTexture ? NO : YES
+                            bytesPerRow:&sBpr bytesPerPixel:&sBpp];
+    uint8_t *dBase = sameTexture ? sBase
+        : [dst lockPixelBase:NO bytesPerRow:&dBpr bytesPerPixel:&dBpp];
+    if (sameTexture) { dBpr = sBpr; dBpp = sBpp; }
+
+    BOOL copyOk = sBase && dBase && sBpp > 0U && sBpp == dBpp &&
+        src.width <= (SIZE_MAX / sBpp) && dst.width <= (SIZE_MAX / dBpp) &&
+        sBpr >= src.width * sBpp && dBpr >= dst.width * dBpp &&
+        sourceSize.width <= (SIZE_MAX / sBpp);
+    if (copyOk) {
+        const NSUInteger rowBytes = sourceSize.width * sBpp;
+        const BOOL reverseRows = sameTexture &&
+            destinationOrigin.y > sourceOrigin.y &&
+            destinationOrigin.y < sourceOrigin.y + sourceSize.height;
+        for (NSUInteger row = 0; row < sourceSize.height; ++row) {
+            const NSUInteger y = reverseRows ? (sourceSize.height - 1U - row) : row;
             const uint8_t *sp = sBase + (sourceOrigin.y + y) * sBpr + sourceOrigin.x * sBpp;
             uint8_t *dp = dBase + (destinationOrigin.y + y) * dBpr + destinationOrigin.x * dBpp;
             memmove(dp, sp, rowBytes);
         }
+    } else if (self.commandFailure) {
+        self.commandFailure();
     }
-    if (src != dst) [dst unlockPixelBase:NO];
-    [src unlockPixelBase:YES];
+    if (!sameTexture && dBase) [dst unlockPixelBase:NO];
+    if (sBase) [src unlockPixelBase:sameTexture ? NO : YES];
 }
 
-- (void)synchronizeResource:(id<MTLResource>)resource { (void)resource; }
+- (void)synchronizeResource:(id<MTLResource>)resource {
+    // Shared resources are coherent through the CPU mapping used by this
+    // prototype. Managed/private resource synchronization is not implemented.
+    if (resource && [resource respondsToSelector:@selector(storageMode)] &&
+        ((id<MTLResource>)resource).storageMode != MTLStorageModeShared &&
+        self.commandFailure) self.commandFailure();
+}
 
 - (void)endEncoding {
     _batch.emitBatchEnd();
@@ -1365,7 +1399,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
-    return [[IntelXeMTLBlitCommandEncoder alloc] initWithDevice:_device];
+    IntelXeMTLBlitCommandEncoder *enc =
+        [[IntelXeMTLBlitCommandEncoder alloc] initWithDevice:_device];
+    enc.commandFailure = ^{
+        _commandEncodingFailed = YES;
+    };
+    return enc;
 }
 
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder {
