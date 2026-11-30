@@ -1909,7 +1909,10 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     }
 
     if (submitOk) {
-        for (dispatch_block_t operation in _postSubmitOperations) operation();
+        for (dispatch_block_t operation in _postSubmitOperations) {
+            operation();
+            if (_commandEncodingFailed) break;
+        }
         if (_commandEncodingFailed) {
             submitOk = NO;
             errorCode = 5;
