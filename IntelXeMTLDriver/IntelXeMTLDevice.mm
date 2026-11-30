@@ -1312,7 +1312,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
            vertexCount:(NSUInteger)vertexCount
          instanceCount:(NSUInteger)instanceCount
           baseInstance:(NSUInteger)baseInstance {
-    (void)baseInstance;
+    if (baseInstance != 0U) {
+        [self markUnsupported];
+        return;
+    }
     [self drawPrimitives:primitiveType vertexStart:vertexStart
               vertexCount:vertexCount instanceCount:instanceCount];
 }
