@@ -137,8 +137,7 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
     }
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
-        const uint32_t ptSlot = fNextPtIdx + ptRel;
-        const uint32_t pdIdx  = startPdIdx + ptRel;
+        const uint32_t pdIdx = startPdIdx + ptRel;
         if (pd[pdIdx] != 0ULL) {
             return false;
         }
