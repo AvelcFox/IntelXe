@@ -733,8 +733,17 @@ static BOOL intelXeResolveTexelIndex(int64_t input, NSUInteger extent,
     const int64_t size = static_cast<int64_t>(extent);
     switch (mode) {
         case MTLSamplerAddressModeClampToEdge:
-        case MTLSamplerAddressModeClampToBorderColor:
             *output = static_cast<NSUInteger>(input < 0 ? 0 : (input >= size ? size - 1 : input));
+            return YES;
+        case MTLSamplerAddressModeMirrorClampToEdge: {
+            const int64_t mirrored = input < 0 ? -input - 1 : (input >= size ? (2 * size) - input - 1 : input);
+            *output = static_cast<NSUInteger>(mirrored < 0 ? 0 : (mirrored >= size ? size - 1 : mirrored));
+            return YES;
+        }
+        case MTLSamplerAddressModeClampToZero:
+        case MTLSamplerAddressModeClampToBorderColor:
+            if (input < 0 || input >= size) return NO;
+            *output = static_cast<NSUInteger>(input);
             return YES;
         case MTLSamplerAddressModeClampToZero:
             if (input < 0 || input >= size) return NO;
@@ -810,7 +819,9 @@ static uint32_t intelXeSampleTexture(const uint8_t *base, NSUInteger pitch,
     NSUInteger dstBpr = 0, dstBpp = 0, srcBpr = 0, srcBpp = 0;
     uint8_t *dstBase = [dst lockPixelBase:NO bytesPerRow:&dstBpr bytesPerPixel:&dstBpp];
     uint8_t *srcBase = [src lockPixelBase:YES bytesPerRow:&srcBpr bytesPerPixel:&srcBpp];
-    if (dstBase && srcBase && dstBpp == 4 && srcBpp == 4) {
+    if (dstBase && srcBase && dstBpp == 4 && srcBpp == 4 &&
+        srcBpr >= src.width * 4U && dstBpr >= dst.width * 4U &&
+        src.width > 0U && src.height > 0U && dst.width > 0U && dst.height > 0U) {
         NSUInteger dstW = dst.width, dstH = dst.height;
         NSUInteger srcW = src.width, srcH = src.height;
         NSUInteger vx = _hasViewport ? (NSUInteger)fmax(0.0, _viewport.originX) : 0;
@@ -821,9 +832,11 @@ static uint32_t intelXeSampleTexture(const uint8_t *base, NSUInteger pitch,
             if (vx + vw > dstW) vw = dstW - vx;
             if (vy + vh > dstH) vh = dstH - vy;
             IntelXeMTLSamplerState *sampler = _fragSamplers[0];
-            const BOOL linear = sampler
-                ? (sampler.magFilter == MTLSamplerMinMagFilterLinear)
-                : NO;
+            const MTLSamplerMinMagFilter activeFilter =
+                (srcW > vw || srcH > vh)
+                    ? (sampler ? sampler.minFilter : MTLSamplerMinMagFilterNearest)
+                    : (sampler ? sampler.magFilter : MTLSamplerMinMagFilterNearest);
+            const BOOL linear = activeFilter == MTLSamplerMinMagFilterLinear;
             const MTLSamplerAddressMode sMode = sampler
                 ? sampler.sAddressMode : MTLSamplerAddressModeClampToEdge;
             const MTLSamplerAddressMode tMode = sampler
