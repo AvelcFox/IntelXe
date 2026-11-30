@@ -1889,6 +1889,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
                                                    encoderEnded:^{
             if (registered) [weakSelf endEncoder];
         }];
+    if (!registered) return enc;
+
     // Render-pass clears are handled against the selected texture by the render
     // encoder. Do not enqueue a hard-coded 16x16 BCS blit here: it would modify
     // an unrelated corner of the display and does not implement Metal clear
