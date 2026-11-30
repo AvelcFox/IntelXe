@@ -195,9 +195,22 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
         }
     }
 
+    const GpuMemoryObject *tblObj = fMemMgr->getObject(fTableMemId);
+    if (!tblObj || !tblObj->cpuVirtAddr) {
+        return false;
+    }
+    uint8_t *baseVa = static_cast<uint8_t *>(tblObj->cpuVirtAddr);
+    uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
+
+    // A PT page belongs to one complete 2 MB VA region. Do not silently
+    // replace an existing mapping: doing so could invalidate another surface
+    // that happens to occupy a different part of the same PT page.
     uint32_t newPtsRequired = 0;
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
+        if (pd[pdIdx] != 0ULL) {
+            return false;
+        }
         if (fPdToPtSlot[pdIdx] < 0) {
             ++newPtsRequired;
         }
@@ -205,13 +218,6 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
     if (newPtsRequired > (kMaxPtPages - fNextPtIdx)) {
         return false;
     }
-
-    const GpuMemoryObject *tblObj = fMemMgr->getObject(fTableMemId);
-    if (!tblObj || !tblObj->cpuVirtAddr) {
-        return false;
-    }
-    uint8_t *baseVa = static_cast<uint8_t *>(tblObj->cpuVirtAddr);
-    uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
@@ -240,12 +246,15 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
 }
 
 bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || pageCount == 0) {
+    if (!fInitialized || !fMemMgr || pageCount == 0 ||
+        pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
     static constexpr uint64_t k2Mb = 2ULL * 1024ULL * 1024ULL;
     static constexpr uint64_t k1Gb = 1024ULL * 1024ULL * 1024ULL;
-    if ((gpuVaBase & (k2Mb - 1ULL)) != 0ULL || gpuVaBase >= k1Gb) {
+    const uint64_t sizeBytes = static_cast<uint64_t>(pageCount) << kGgttPageShift;
+    if ((gpuVaBase & (k2Mb - 1ULL)) != 0ULL ||
+        gpuVaBase >= k1Gb || sizeBytes > (k1Gb - gpuVaBase)) {
         return false;
     }
     const uint32_t neededPts  = (pageCount + 511U) / 512U;
