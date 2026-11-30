@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 #import <IOKit/IOKitLib.h>
 #import <IOSurface/IOSurface.h>
+#import <objc/runtime.h>
 #import <os/log.h>
 
 #include "IntelXeGen12Pipeline.hpp"
@@ -221,6 +222,13 @@
 
 @implementation IntelXeMTLDevice
 
++ (void)load {
+    Protocol *spiProto = objc_getProtocol("MTLDeviceSPI");
+    if (spiProto) {
+        class_addProtocol(self, spiProto);
+    }
+}
+
 - (instancetype)initWithAcceleratorPort:(io_service_t)acceleratorPort {
     self = [super initWithAcceleratorPort:acceleratorPort];
     if (self) {
@@ -234,8 +242,26 @@
     return @"Intel(R) Iris(R) Xe Graphics (Tiger Lake-LP GT2)";
 }
 
+- (NSString *)vendorName {
+    return @"Intel";
+}
+
+- (NSString *)productName {
+    return @"Intel(R) Iris(R) Xe Graphics";
+}
+
 - (NSString *)familyName {
     return @"IntelXeGen12LP";
+}
+
+- (NSUInteger)featureProfile {
+    return 10002; // macOS GPUFamily2 v1
+}
+
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    fprintf(stderr, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLDevice: %s\n", sel_getName(aSelector));
+    fflush(stderr);
+    [super doesNotRecognizeSelector:aSelector];
 }
 
 - (BOOL)isLowPower {
