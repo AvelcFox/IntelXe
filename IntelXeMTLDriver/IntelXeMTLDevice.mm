@@ -900,7 +900,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _vertexBufferOffset = 0U;
         return;
     }
-    if (index != 0U || offset >= buffer.length ||
+    if (index != 0U || offset >= buffer.length || (offset & 3U) != 0U ||
         ![buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
         _vertexBuffer = nil;
         _vertexBufferOffset = 0U;
@@ -929,7 +929,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)setVertexBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    if (index != 0U || !_vertexBuffer || offset >= _vertexBuffer.length) {
+    if (index != 0U || !_vertexBuffer || offset >= _vertexBuffer.length ||
+        (offset & 3U) != 0U) {
         [self markUnsupported];
         return;
     }
