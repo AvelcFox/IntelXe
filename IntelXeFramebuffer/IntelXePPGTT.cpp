@@ -58,7 +58,10 @@ bool IntelXePPGTT::initialize(IntelXeMemoryManager *memMgr) {
     pml4[0] = (pdptPhys & kGgttPteAddrMask) | kPdeFlags;
     pdpt[0] = (pdPhys   & kGgttPteAddrMask) | kPdeFlags;
 
-    memMgr->flushCpuCache(memId);
+    if (!memMgr->flushCpuCache(memId)) {
+        memMgr->release(memId);
+        return false;
+    }
 
     fMemMgr      = memMgr;
     fTableMemId  = memId;
@@ -184,7 +187,18 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
         fPdMappedPages[pdIdx] = static_cast<uint16_t>(countInPt);
     }
-    fMemMgr->flushCpuCache(fTableMemId);
+    if (!fMemMgr->flushCpuCache(fTableMemId)) {
+        for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+            const uint32_t pdIdx = startPdIdx + ptRel;
+            const uint32_t ptSlot = static_cast<uint32_t>(fPdToPtSlot[pdIdx]);
+            uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
+            memset(pt, 0, static_cast<size_t>(kGgttPageSize));
+            pd[pdIdx] = 0ULL;
+            fPdMappedPages[pdIdx] = 0U;
+        }
+        (void)fMemMgr->flushCpuCache(fTableMemId);
+        return false;
+    }
     return true;
 }
 
@@ -271,7 +285,18 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
         fPdMappedPages[pdIdx] = static_cast<uint16_t>(countInPt);
     }
 
-    fMemMgr->flushCpuCache(fTableMemId);
+    if (!fMemMgr->flushCpuCache(fTableMemId)) {
+        for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+            const uint32_t pdIdx = startPdIdx + ptRel;
+            const uint32_t ptSlot = static_cast<uint32_t>(fPdToPtSlot[pdIdx]);
+            uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
+            memset(pt, 0, static_cast<size_t>(kGgttPageSize));
+            pd[pdIdx] = 0ULL;
+            fPdMappedPages[pdIdx] = 0U;
+        }
+        (void)fMemMgr->flushCpuCache(fTableMemId);
+        return false;
+    }
     return true;
 }
 
@@ -330,8 +355,7 @@ bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
         }
     }
 
-    fMemMgr->flushCpuCache(fTableMemId);
-    return true;
+    return fMemMgr->flushCpuCache(fTableMemId);
 }
 
 } // namespace IntelXe
