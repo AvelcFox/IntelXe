@@ -581,20 +581,27 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     BOOL _hasViewport;
     MTLScissorRect _scissor;
     BOOL _hasScissor;
+    void (^_batchSubmit)(const uint32_t *, size_t);
+    BOOL _didEndEncoding;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
-- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLRenderPassDescriptor *)descriptor;
+- (instancetype)initWithDevice:(id<MTLDevice>)device
+                    descriptor:(MTLRenderPassDescriptor *)descriptor
+                   batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 @end
 
 @implementation IntelXeMTLRenderCommandEncoder
 
-- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLRenderPassDescriptor *)descriptor {
+- (instancetype)initWithDevice:(id<MTLDevice>)device
+                    descriptor:(MTLRenderPassDescriptor *)descriptor
+                   batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit {
     self = [super init];
     if (self) {
         _device = device;
         _passDesc = descriptor;
+        _batchSubmit = [batchSubmit copy];
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
         if (descriptor && descriptor.colorAttachments[0].texture) {
@@ -715,8 +722,19 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)endEncoding {
+    if (_didEndEncoding) {
+        return;
+    }
+    _didEndEncoding = YES;
     _batch.emitPipeControlFlush(0ULL, 0U);
     _batch.emitBatchEnd();
+
+    // The encoder owns the commands it records; forward them only when encoding
+    // is complete so the command buffer submits the actual draw stream.
+    if (_batchSubmit && _batch.dwordCount() > 0U) {
+        _batchSubmit(_batch.data(), _batch.dwordCount());
+    }
+    _batchSubmit = nil;
 }
 
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder {
@@ -936,7 +954,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)waitUntilCompleted {}
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
-    IntelXeMTLRenderCommandEncoder *enc = [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device descriptor:descriptor];
+    IntelXeMTLRenderCommandEncoder *enc =
+        [[IntelXeMTLRenderCommandEncoder alloc] initWithDevice:_device
+                                                   descriptor:descriptor
+                                                  batchSubmit:^(const uint32_t *dwords, size_t count) {
+            [self appendRcsBatchDwords:dwords count:count];
+        }];
     if (descriptor && descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
         MTLClearColor c = descriptor.colorAttachments[0].clearColor;
         uint8_t r = (uint8_t)(fmin(fmax(c.red, 0.0), 1.0) * 255.0);
