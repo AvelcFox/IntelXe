@@ -1,4 +1,5 @@
 #include "IntelXeCommandSubmit.hpp"
+#include "../Shared/IntelXeRcsBatchValidation.hpp"
 #include "IntelXeGT.hpp"
 #include "IntelXeRegisters.hpp"
 
@@ -668,7 +669,8 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         if (outResult) { *outResult = localRes; }
         return false;
     }
-    if (!dwords || dwordCount == 0 || dwordCount > 1024U) {
+    uint32_t payloadDwordCount = 0U;
+    if (!getRcsBatchPayloadDwordCount(dwords, dwordCount, payloadDwordCount)) {
         localRes.failureReason = "invalid_rcs_batch";
         if (outResult) { *outResult = localRes; }
         return false;
@@ -698,11 +700,9 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     scratch[2] = 0U;
 
     uint32_t idx = 0;
-    // Copy validated Gen12 3D commands inline (skip MI_BATCH_BUFFER_END 0x05000000 since we are in Ring Buffer)
-    for (uint32_t i = 0; i < dwordCount; ++i) {
-        if (dwords[i] == 0x05000000U) {
-            break;
-        }
+    // Strip only the terminal MI_BATCH_BUFFER_END (and its optional pad).
+    // An identical DWORD inside command payload data is not a terminator.
+    for (uint32_t i = 0; i < payloadDwordCount; ++i) {
         ring[idx++] = dwords[i];
     }
 
