@@ -528,8 +528,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                   withBytes:(const void *)pixelBytes
                 bytesPerRow:(NSUInteger)bytesPerRow
               bytesPerImage:(NSUInteger)bytesPerImage {
-    if (slice != 0U || region.size.height > 0U &&
-        bytesPerRow > (SIZE_MAX / region.size.height) ||
+    if (slice != 0U || (region.size.height > 0U &&
+        bytesPerRow > (SIZE_MAX / region.size.height)) ||
         bytesPerImage < bytesPerRow * region.size.height) return;
     [self replaceRegion:region mipmapLevel:level withBytes:pixelBytes bytesPerRow:bytesPerRow];
 }
@@ -1938,8 +1938,9 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
             [weakSelf appendRcsBatchDwords:dwords count:count];
         }
                                                 resourceRetain:^(id<MTLResource> resource) {
-            if (resource && weakSelf) {
-                [weakSelf->_retainedResources addObject:resource];
+            IntelXeMTLCommandBuffer *strongSelf = weakSelf;
+            if (resource && strongSelf) {
+                [strongSelf->_retainedResources addObject:resource];
             }
         }
                                                     postSubmit:^(dispatch_block_t operation) {
@@ -2058,7 +2059,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         if (registered) [weakSelf endEncoder];
     };
     enc.commandFailure = ^{
-        if (weakSelf) weakSelf->_commandEncodingFailed = YES;
+        IntelXeMTLCommandBuffer *strongSelf = weakSelf;
+        if (strongSelf) strongSelf->_commandEncodingFailed = YES;
     };
     enc.operationAllowed = ^{
         return weakSelf ? [weakSelf recordCpuBlitOperation] : NO;
@@ -2075,7 +2077,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         if (registered) [weakSelf endEncoder];
     };
     enc.commandFailure = ^{
-        if (weakSelf) weakSelf->_commandEncodingFailed = YES;
+        IntelXeMTLCommandBuffer *strongSelf = weakSelf;
+        if (strongSelf) strongSelf->_commandEncodingFailed = YES;
     };
     return enc;
 }
