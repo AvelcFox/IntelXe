@@ -94,6 +94,7 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 - (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options;
 - (instancetype)initWithDevice:(id<MTLDevice>)device bytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options;
 - (instancetype)initWithDevice:(id<MTLDevice>)device bytesNoCopy:(void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options deallocator:(void (^)(void *, NSUInteger))deallocator;
+- (uint64_t)gpuAddress;
 @end
 
 @implementation IntelXeMTLBuffer
@@ -577,18 +578,22 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong MTLRenderPassDescriptor *_passDesc;
     __strong IntelXeMTLTexture *_colorTarget;
     __strong IntelXeMTLTexture *_fragTextures[8];
+    __strong id<MTLBuffer> _vertexBuffer;
+    NSUInteger _vertexBufferOffset;
     MTLViewport _viewport;
     BOOL _hasViewport;
     MTLScissorRect _scissor;
     BOOL _hasScissor;
     void (^_batchSubmit)(const uint32_t *, size_t);
+    void (^_resourceRetain)(id<MTLResource>);
     BOOL _didEndEncoding;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithDevice:(id<MTLDevice>)device
                     descriptor:(MTLRenderPassDescriptor *)descriptor
-                   batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit;
+                   batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
+                 resourceRetain:(void (^)(id<MTLResource>))resourceRetain;
 - (const IntelXe::Gen12::Gen12BatchBuilder &)batchBuilder;
 @end
 
@@ -596,12 +601,14 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
                     descriptor:(MTLRenderPassDescriptor *)descriptor
-                   batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit {
+                   batchSubmit:(void (^)(const uint32_t *, size_t))batchSubmit
+                 resourceRetain:(void (^)(id<MTLResource>))resourceRetain {
     self = [super init];
     if (self) {
         _device = device;
         _passDesc = descriptor;
         _batchSubmit = [batchSubmit copy];
+        _resourceRetain = [resourceRetain copy];
         _batch.emitPipelineSelect3D();
         uint32_t w = 1920U, h = 1080U;
         if (descriptor && descriptor.colorAttachments[0].texture) {
@@ -633,7 +640,19 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setCullMode:(MTLCullMode)cullMode { (void)cullMode; }
 - (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding { (void)frontFacingWinding; }
 - (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState { (void)depthStencilState; }
-- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
+- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (index != 0U || !buffer || offset >= buffer.length ||
+        ![buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
+        _vertexBuffer = nil;
+        _vertexBufferOffset = 0U;
+        return;
+    }
+    _vertexBuffer = buffer;
+    _vertexBufferOffset = offset;
+    if (_resourceRetain) {
+        _resourceRetain(buffer);
+    }
+}
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
@@ -699,8 +718,36 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     } else if (primitiveType == MTLPrimitiveTypePoint) {
         gen12Topo = 1U;
     }
-    _batch.emitDrawPrimitive((uint32_t)vertexCount, (uint32_t)instanceCount,
-                             (uint32_t)vertexStart, gen12Topo);
+    if (vertexCount == 0U || vertexCount > UINT32_MAX ||
+        vertexStart > UINT32_MAX || instanceCount > UINT32_MAX) {
+        return;
+    }
+
+    if (_vertexBuffer) {
+        IntelXeMTLBuffer *buffer = (IntelXeMTLBuffer *)_vertexBuffer;
+        const uint64_t baseGpuVa = [buffer gpuAddress];
+        if (baseGpuVa == 0ULL || _vertexBufferOffset > buffer.length ||
+            baseGpuVa > (UINT64_MAX - _vertexBufferOffset)) {
+            return;
+        }
+        const NSUInteger availableBytes = buffer.length - _vertexBufferOffset;
+        const uint64_t firstByte = static_cast<uint64_t>(vertexStart) * 16ULL;
+        const uint64_t drawBytes = static_cast<uint64_t>(vertexCount) * 16ULL;
+        if (firstByte > availableBytes || drawBytes > (availableBytes - firstByte) ||
+            availableBytes > UINT32_MAX) {
+            return;
+        }
+        _batch.emitVertexBuffers(baseGpuVa + _vertexBufferOffset, 16U,
+                                 static_cast<uint32_t>(availableBytes));
+        _batch.emitVertexElementsFloat4();
+    } else if (vertexStart > 3U || vertexCount > (3U - vertexStart)) {
+        // The built-in fallback buffer contains exactly three float4 vertices.
+        return;
+    }
+
+    _batch.emitDrawPrimitive(static_cast<uint32_t>(vertexCount),
+                             static_cast<uint32_t>(instanceCount),
+                             static_cast<uint32_t>(vertexStart), gen12Topo);
     if (_fragTextures[0] && _colorTarget) {
         [self compositeBoundTextureIntoTarget];
     }
@@ -862,6 +909,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     __strong id<MTLDevice> _device;
     __strong NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
     __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
+    __strong NSMutableArray<id<MTLResource>> *_retainedResources;
     std::vector<XeBlitRectWire> _pendingHwBlits;
     std::vector<uint32_t> _pendingRcsBatch;
 }
@@ -881,6 +929,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         _status = MTLCommandBufferStatusNotEnqueued;
         _scheduledHandlers = [NSMutableArray new];
         _completedHandlers = [NSMutableArray new];
+        _retainedResources = [NSMutableArray new];
     }
     return self;
 }
@@ -916,7 +965,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count {
-    if (dwords && count > 0 && _pendingRcsBatch.size() + count <= 1024U) {
+    if (dwords && count > 0 && count <= (1024U - _pendingRcsBatch.size())) {
         _pendingRcsBatch.insert(_pendingRcsBatch.end(), dwords, dwords + count);
     }
 }
@@ -948,6 +997,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         h(self);
     }
     [_completedHandlers removeAllObjects];
+    // RCS submission is synchronous through the kernel fence, so resources may
+    // be released only after the hardware submit attempt has returned.
+    [_retainedResources removeAllObjects];
 }
 
 - (void)waitUntilScheduled {}
@@ -959,6 +1011,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                                    descriptor:descriptor
                                                   batchSubmit:^(const uint32_t *dwords, size_t count) {
             [self appendRcsBatchDwords:dwords count:count];
+        }
+                                                resourceRetain:^(id<MTLResource> resource) {
+            if (resource) {
+                [_retainedResources addObject:resource];
+            }
         }];
     if (descriptor && descriptor.colorAttachments[0].loadAction == MTLLoadActionClear) {
         MTLClearColor c = descriptor.colorAttachments[0].clearColor;
