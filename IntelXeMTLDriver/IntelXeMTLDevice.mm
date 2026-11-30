@@ -292,11 +292,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 (planeCount == 0U && plane != 0U)) return nil;
             CFRetain(surface);
             _iosurface = surface;
-            _bytesPerRow = IOSurfaceGetBytesPerRowOfPlane(surface, plane);
-            if (_bytesPerRow == 0) {
-                _bytesPerRow = IOSurfaceGetBytesPerRow(surface);
-            }
-            if (_bytesPerRow < desc.width * _bytesPerPixel) return nil;
+            _bytesPerRow = planeCount > 0U
+                ? IOSurfaceGetBytesPerRowOfPlane(surface, plane)
+                : IOSurfaceGetBytesPerRow(surface);
+            const size_t planeWidth = planeCount > 0U
+                ? IOSurfaceGetWidthOfPlane(surface, plane) : IOSurfaceGetWidth(surface);
+            const size_t planeHeight = planeCount > 0U
+                ? IOSurfaceGetHeightOfPlane(surface, plane) : IOSurfaceGetHeight(surface);
+            if (_bytesPerRow < desc.width * _bytesPerPixel ||
+                planeWidth < desc.width || planeHeight < desc.height ||
+                desc.height > (SIZE_MAX / _bytesPerRow)) return nil;
         } else {
             if (_bytesPerPixel == 0U || desc.width == 0U || desc.height == 0U ||
                 desc.width > ((SIZE_MAX - 63U) / _bytesPerPixel)) {
@@ -356,7 +361,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 planeHeight <= (SIZE_MAX / planePitch)) {
                 byteSize = planePitch * planeHeight;
             }
-        } else {
+        } else if (IOSurfaceGetPlaneCount(_iosurface) == 0U && _iosurfacePlane == 0U) {
             basePtr = IOSurfaceGetBaseAddress(_iosurface);
             byteSize = IOSurfaceGetAllocSize(_iosurface);
         }
@@ -412,7 +417,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
         const uint32_t options = readOnly ? kIOSurfaceLockReadOnly : 0U;
         if (IOSurfaceLock(_iosurface, options, nullptr) != KERN_SUCCESS) return nullptr;
         uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
-        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        if (!base && IOSurfaceGetPlaneCount(_iosurface) == 0U && _iosurfacePlane == 0U) {
+            base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        }
         if (!base) {
             IOSurfaceUnlock(_iosurface, options, nullptr);
             return nullptr;
@@ -449,7 +456,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_iosurface) {
         if (IOSurfaceLock(_iosurface, 0U, nullptr) != KERN_SUCCESS) return;
         base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
-        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        if (!base && IOSurfaceGetPlaneCount(_iosurface) == 0U && _iosurfacePlane == 0U) {
+            base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        }
     } else {
         base = (uint8_t *)_heapPixels;
     }
@@ -481,7 +490,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_iosurface) {
         if (IOSurfaceLock(_iosurface, 0U, nullptr) != KERN_SUCCESS) return;
         base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
-        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        if (!base && IOSurfaceGetPlaneCount(_iosurface) == 0U && _iosurfacePlane == 0U) {
+            base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        }
     } else {
         base = (uint8_t *)_heapPixels;
     }
@@ -510,7 +521,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_iosurface) {
         if (IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr) != KERN_SUCCESS) return;
         base = (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane);
-        if (!base) base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        if (!base && IOSurfaceGetPlaneCount(_iosurface) == 0U && _iosurfacePlane == 0U) {
+            base = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        }
     } else {
         base = (uint8_t *)_heapPixels;
     }
