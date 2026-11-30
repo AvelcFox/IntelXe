@@ -685,11 +685,29 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                             true);
 }
 
-- (void)setViewport:(MTLViewport)viewport { _viewport = viewport; _hasViewport = YES; }
-- (void)setScissorRect:(MTLScissorRect)rect { _scissor = rect; _hasScissor = YES; }
-- (void)setCullMode:(MTLCullMode)cullMode { (void)cullMode; }
-- (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding { (void)frontFacingWinding; }
-- (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState { (void)depthStencilState; }
+- (void)setViewport:(MTLViewport)viewport {
+    if (viewport.originX != _viewport.originX || viewport.originY != _viewport.originY ||
+        viewport.width != _viewport.width || viewport.height != _viewport.height ||
+        viewport.znear != _viewport.znear || viewport.zfar != _viewport.zfar) {
+        if (_commandFailure) _commandFailure();
+    }
+    _viewport = viewport;
+    _hasViewport = YES;
+}
+- (void)setScissorRect:(MTLScissorRect)rect {
+    _scissor = rect;
+    _hasScissor = YES;
+    if (_commandFailure) _commandFailure();
+}
+- (void)setCullMode:(MTLCullMode)cullMode {
+    if (cullMode != MTLCullModeNone && _commandFailure) _commandFailure();
+}
+- (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding {
+    if (frontFacingWinding != MTLWindingCounterClockwise && _commandFailure) _commandFailure();
+}
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState {
+    if (depthStencilState && _commandFailure) _commandFailure();
+}
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     if (index != 0U || !buffer || offset >= buffer.length ||
         ![buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
@@ -718,10 +736,16 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                          options:MTLResourceStorageModeShared];
     [self setVertexBuffer:transient offset:0U atIndex:index];
 }
-- (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)buffer; (void)offset; (void)index; }
-- (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index { (void)bytes; (void)length; (void)index; }
+- (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    (void)offset; (void)index;
+    if (buffer && _commandFailure) _commandFailure();
+}
+- (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
+    (void)length; (void)index;
+    if (bytes && _commandFailure) _commandFailure();
+}
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
-    if (index >= 8U) {
+    if (index != 0U) {
         if (_commandFailure) _commandFailure();
         return;
     }
@@ -736,7 +760,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
 }
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
-    if (index >= 8U) {
+    if (index != 0U) {
         if (_commandFailure) _commandFailure();
         return;
     }
