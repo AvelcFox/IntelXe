@@ -122,7 +122,7 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
                 const uint64_t address = static_cast<uint64_t>(dwords[offset + 2U]) |
                                          (static_cast<uint64_t>(dwords[offset + 3U]) << 32U);
                 if (dwords[offset + 1U] == 0U || dwords[offset + 1U] > 0x0FFFU ||
-                    address == 0ULL || (address & 0x3FULL) != 0ULL ||
+                    address == 0ULL || (address & 0x3ULL) != 0ULL ||
                     address >= 0x40000000ULL || dwords[offset + 4U] == 0U ||
                     dwords[offset + 4U] > 0x01000000U) {
                     return false;
