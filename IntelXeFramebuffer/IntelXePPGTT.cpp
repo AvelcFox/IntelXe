@@ -96,7 +96,8 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
                                    const IntelXeMemoryManager &memMgr,
                                    uint32_t memObjId,
                                    uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || pageCount == 0 ||
+    if (!fInitialized || !fMemMgr || &memMgr != fMemMgr ||
+        !memMgr.isInitialized() || pageCount == 0 ||
         pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
@@ -283,6 +284,25 @@ bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
     }
     uint8_t *baseVa = static_cast<uint8_t *>(tblObj->cpuVirtAddr);
     uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
+
+    // Validate the entire range before clearing any PTE. A stale or foreign
+    // PDE must never cause us to erase a page table we do not own.
+    for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+        const uint32_t pdIdx = startPdIdx + ptRel;
+        const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (rememberedSlot < 0) {
+            if (pd[pdIdx] != 0ULL) {
+                return false;
+            }
+            continue;
+        }
+        const uint32_t ptSlot = static_cast<uint32_t>(rememberedSlot);
+        if (ptSlot >= fNextPtIdx || ptSlot >= kMaxPtPages ||
+            pd[pdIdx] == 0ULL ||
+            (pd[pdIdx] & kGgttPteAddrMask) != (fPtPhys[ptSlot] & kGgttPteAddrMask)) {
+            return false;
+        }
+    }
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
