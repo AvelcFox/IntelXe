@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090b12">
+<meta name="description" content="IntelXe — development dashboard: progress, architecture, code statistics and roadmap.">
+<title>IntelXe — Development Overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#090b12;--panel:#10141f;--panel2:#141a28;--line:#232b3b;--muted:#8791a8;--text:#edf1fb;--purple:#9b8cff;--cyan:#69d7ed;--green:#73d6a4;--amber:#e8bd78;--red:#e78b9b}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 75% -15%,#29234b 0,transparent 36%),radial-gradient(ellipse at 0% 40%,#102638 0,transparent 30%),var(--bg);color:var(--text);font-family:Manrope,system-ui,sans-serif;line-height:1.55}
+a{color:inherit;text-decoration:none}.shell{max-width:1440px;margin:auto;padding:28px 34px 70px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:54px}.brand{display:flex;align-items:center;gap:13px;font-weight:800;letter-spacing:-.04em;font-size:19px}.mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#9b8cff,#55cce7);display:grid;place-items:center;color:#0b0d16;font-weight:900;box-shadow:0 0 35px #8c7dff40}.brand small{display:block;color:var(--muted);font:10px 'DM Mono';letter-spacing:.13em;text-transform:uppercase;margin-top:1px}.nav{display:flex;gap:24px;color:#aab3c7;font-size:12px}.nav a:hover{color:white}.topright{display:flex;align-items:center;gap:10px}.status{border:1px solid #2a5948;background:#10251f;color:var(--green);padding:7px 11px;border-radius:99px;font:10px 'DM Mono';letter-spacing:.08em}.github{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:11px;color:#c4cce0}
+.hero{display:grid;grid-template-columns:1.35fr .65fr;gap:30px;align-items:end;margin-bottom:34px}.eyebrow{font:11px 'DM Mono';letter-spacing:.16em;color:var(--cyan);text-transform:uppercase;margin-bottom:18px}.hero h1{font-size:clamp(42px,6.2vw,78px);line-height:.98;letter-spacing:-.075em;margin:0 0 20px;font-weight:800}.hero h1 span{background:linear-gradient(100deg,#a99aff,#69d7ed);background-clip:text;color:transparent}.lead{max-width:690px;color:#a9b2c7;font-size:15px;line-height:1.8}.hero-meta{display:flex;gap:9px;flex-wrap:wrap;margin-top:24px}.chip{font:10px 'DM Mono';color:#b4bfd5;border:1px solid #2a3346;border-radius:7px;padding:7px 10px;background:#111723}
+.hero-card{background:linear-gradient(145deg,#171b2c,#101521);border:1px solid #30344d;border-radius:18px;padding:22px;position:relative;overflow:hidden}.hero-card:before{content:"";position:absolute;width:190px;height:190px;border-radius:50%;background:#8779ff20;filter:blur(40px);right:-65px;top:-75px}.card-kicker{font:10px 'DM Mono';color:var(--muted);letter-spacing:.14em;text-transform:uppercase}.milestone{font-size:21px;font-weight:800;letter-spacing:-.04em;margin:12px 0 7px}.hero-card p{color:#9ba6bc;font-size:12px;margin:0}.signal{display:flex;gap:8px;align-items:center;margin-top:22px;color:var(--green);font:10px 'DM Mono'}.signal i{width:7px;height:7px;background:var(--green);border-radius:50%;box-shadow:0 0 12px var(--green)}
+.section-head{display:flex;align-items:end;justify-content:space-between;margin:48px 0 17px}.section-head h2{margin:0;font-size:19px;letter-spacing:-.04em}.section-head p{margin:0;color:var(--muted);font-size:11px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.metric,.panel{background:linear-gradient(145deg,#121724,#0e121c);border:1px solid var(--line);border-radius:15px}.metric{padding:19px 20px;min-height:130px}.metric-top{display:flex;justify-content:space-between;color:var(--muted);font-size:11px}.metric-icon{color:var(--purple);font:16px 'DM Mono'}.metric-value{font-size:31px;font-weight:800;letter-spacing:-.06em;margin:14px 0 1px}.metric-note{font-size:10px;color:#758099}
+.grid-main{display:grid;grid-template-columns:1.15fr .85fr;gap:14px}.panel{padding:22px}.panel-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.panel-title h3{margin:0;font-size:13px}.panel-title span{font:9px 'DM Mono';color:var(--muted)}
+.lang-row{display:grid;grid-template-columns:105px 1fr 65px;align-items:center;gap:12px;margin:15px 0;font-size:11px}.lang-name{color:#cbd3e3}.bar{height:7px;background:#252d3e;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,#8979ff,#60cde7)}.lang-count{text-align:right;color:#9aa5bc;font:10px 'DM Mono'}
+.arch-list{display:grid;gap:10px}.arch-item{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid #242c3d;background:#111724;border-radius:11px}.arch-symbol{width:31px;height:31px;flex:none;border-radius:9px;background:#262344;color:#b5aaff;display:grid;place-items:center;font:12px 'DM Mono'}.arch-item:nth-child(2) .arch-symbol{background:#16313b;color:var(--cyan)}.arch-item:nth-child(3) .arch-symbol{background:#1b342c;color:var(--green)}.arch-item b{display:block;font-size:11px;margin:1px 0 3px}.arch-item p{margin:0;color:var(--muted);font-size:10px;line-height:1.6}
+.status-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:11px}.status-card{padding:16px;border:1px solid #273043;background:#111724;border-radius:12px}.status-top{display:flex;justify-content:space-between;gap:8px;align-items:center}.status-card h4{font-size:12px;margin:0}.tag{font:9px 'DM Mono';border-radius:5px;padding:4px 7px;white-space:nowrap}.done{background:#153126;color:var(--green)}.partial{background:#332a1b;color:var(--amber)}.research{background:#25213d;color:#b7aaff}.status-card p{font-size:10px;color:#929db3;line-height:1.65;margin:10px 0 0}
+.roadmap{display:grid;grid-template-columns:repeat(5,1fr);gap:9px}.stage{padding:15px 13px;border:1px solid var(--line);border-radius:11px;background:#111723;min-height:122px}.stage small{font:9px 'DM Mono';color:var(--muted)}.stage b{display:block;font-size:11px;margin:8px 0 5px}.stage p{margin:0;color:#8490a7;font-size:9px;line-height:1.6}.stage.complete{border-color:#285442;background:linear-gradient(145deg,#12251f,#111723)}.stage.active{border-color:#5a4d8c;background:linear-gradient(145deg,#211d3a,#111723)}
+.timeline{display:grid;gap:0}.commit{display:grid;grid-template-columns:85px 1fr auto;gap:12px;padding:12px 0;border-bottom:1px solid #222a39;align-items:center}.commit:last-child{border:0}.hash{font:10px 'DM Mono';color:var(--cyan)}.message{font-size:11px;color:#d4dbea}.date{font:9px 'DM Mono';color:var(--muted)}
+.footer{border-top:1px solid var(--line);margin-top:48px;padding-top:20px;display:flex;justify-content:space-between;color:#748098;font-size:10px}.footer b{color:#aab4ca}.mono{font-family:'DM Mono',monospace}
+@media(max-width:900px){.hero{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.grid-main{grid-template-columns:1fr}.roadmap{grid-template-columns:repeat(3,1fr)}.nav{display:none}}
+@media(max-width:560px){.shell{padding:20px 16px 45px}.top{margin-bottom:38px}.status{display:none}.hero h1{font-size:49px}.metrics{gap:8px}.metric{padding:14px;min-height:115px}.metric-value{font-size:26px}.status-grid{grid-template-columns:1fr}.roadmap{grid-template-columns:repeat(2,1fr)}.commit{grid-template-columns:60px 1fr}.date{display:none}.section-head{align-items:flex-start;gap:8px;flex-direction:column}.footer{gap:12px;flex-direction:column}}
+</style></head>
+<body><main class="shell">
+<header class="top">
+<a class="brand" href="#"><span class="mark">Xe</span><span>IntelXe<small>PROJECT CONTROL CENTER</small></span></a>
+<nav class="nav"><a href="#overview">Обзор</a><a href="#architecture">Архитектура</a><a href="#status">Реализация</a><a href="#roadmap">Roadmap</a><a href="#activity">Активность</a></nav>
+<div class="topright"><span class="status">● EXPERIMENTAL / ACTIVE</span><a class="github" href="https://github.com/AvelcFox/IntelXe" target="_blank" rel="noreferrer">GitHub ↗</a></div>
+</header>
+<section class="hero" id="overview">
+<div><div class="eyebrow">Independent graphics driver research · macOS</div><h1>Bringing <span>Intel Xe</span><br>to macOS.</h1>
+<p class="lead">Экспериментальный графический стек для Intel Xe-LP Gen12. От исследования Display Engine и вывода изображения до GPU command submission, аппаратного ускорения и собственного Metal-пути.</p>
+<div class="hero-meta"><span class="chip">TIGER LAKE · GEN12</span><span class="chip">X86_64</span><span class="chip">MACOS SEQUOIA 15.x</span><span class="chip">PCI 8086:9A78</span></div></div>
+<div class="hero-card"><div class="card-kicker">Последний подтверждённый milestone</div><div class="milestone">Physical display output</div><p>Тестовое изображение выведено на физическую eDP-панель через framebuffer path. Это ещё не стабильный desktop и не доказательство полной GPU-акселерации.</p><div class="signal"><i></i> HARDWARE MILESTONE CONFIRMED</div></div>
+</section>
+<div class="section-head"><h2>Кодовая база</h2><p id="generated">Сбор статистики…</p></div>
+<section class="metrics">
+<div class="metric"><div class="metric-top">Строки исходного кода <span class="metric-icon">⌘</span></div><div class="metric-value" id="lines">—</div><div class="metric-note">Физические строки · без пустых исключений</div></div>
+<div class="metric"><div class="metric-top">Исходные файлы <span class="metric-icon">▤</span></div><div class="metric-value" id="files">—</div><div class="metric-note">C / C++ / Obj-C++ / scripts</div></div>
+<div class="metric"><div class="metric-top">Компоненты <span class="metric-icon">◈</span></div><div class="metric-value">3</div><div class="metric-note">Kernel · Diagnostics · Metal prototype</div></div>
+<div class="metric"><div class="metric-top">CI build runs <span class="metric-icon">↗</span></div><div class="metric-value">98</div><div class="metric-note">Последний известный run #98 — success</div></div>
+</section>
+<section class="grid-main" id="architecture">
+<div class="panel"><div class="panel-title"><h3>Языки и объём кода</h3><span>LIVE BUILD METRICS</span></div><div id="languages"><div class="lang-row"><span class="lang-name">Загрузка…</span><div class="bar"><i style="width:0"></i></div><span class="lang-count">—</span></div></div></div>
+<div class="panel"><div class="panel-title"><h3>Архитектура проекта</h3><span>3 CORE PARTS</span></div><div class="arch-list">
+<div class="arch-item"><span class="arch-symbol">K</span><div><b>IntelXeFramebuffer.kext</b><p>PCI/MMIO, Display Engine, eDP, GGTT/PPGTT, memory management, IOFramebuffer, command submission.</p></div></div>
+<div class="arch-item"><span class="arch-symbol">D</span><div><b>IntelXeDiag.kext</b><p>Отдельная диагностическая сборка для исследования PCI, MMIO, GOP и состояния дисплея.</p></div></div>
+<div class="arch-item"><span class="arch-symbol">M</span><div><b>IntelXeMTLDriver.bundle</b><p>Ранний user-space Metal prototype: device, queues, pipeline и Gen12 command generation.</p></div></div>
+</div></div></section>
+<div class="section-head" id="status"><h2>Состояние реализации</h2><p>Наличие кода ≠ аппаратная готовность</p></div>
+<section class="status-grid">
+<div class="status-card"><div class="status-top"><h4>PCI / BAR / MMIO diagnostics</h4><span class="tag done">IMPLEMENTED</span></div><p>Поиск устройства, BAR discovery и read-only MMIO abstractions. Аппаратные write-пути должны оставаться явно gated.</p></div>
+<div class="status-card"><div class="status-top"><h4>Display Engine / eDP</h4><span class="tag done">MILESTONE</span></div><p>Модели topology, EDID, DPCD, AUX, PHY и display pipeline. Тестовый scanout уже наблюдался на физической панели.</p></div>
+<div class="status-card"><div class="status-top"><h4>Framebuffer integration</h4><span class="tag partial">IN PROGRESS</span></div><p>IOFramebuffer и software backend существуют. Стабильная работа WindowServer, modesetting и sleep/wake ещё не подтверждены.</p></div>
+<div class="status-card"><div class="status-top"><h4>GPU memory / PPGTT</h4><span class="tag partial">IN PROGRESS</span></div><p>GGTT, memory/surface managers и PPGTT foundations. Нужна проверка полного аппаратного lifecycle и синхронизации.</p></div>
+<div class="status-card"><div class="status-top"><h4>RCS0 command submission</h4><span class="tag partial">EXPERIMENTAL</span></div><p>Реализуются Gen12 command generation, ring/context и тестовый render path. Успешная сборка не равна подтверждённому GPU execution.</p></div>
+<div class="status-card"><div class="status-top"><h4>Metal / shader pipeline</h4><span class="tag research">PROTOTYPE</span></div><p>Есть user-space bundle и эксперименты с Gen12 ISA. Полный перевод шейдеров и реальное исполнение Metal workload не доказаны.</p></div>
+</section>
+<div class="section-head" id="roadmap"><h2>Roadmap</h2><p>От стабильного вывода к полноценному GPU stack</p></div>
+<section class="roadmap">
+<div class="stage complete"><small>STAGE A–D</small><b>Display foundation</b><p>Topology, AUX/DPCD, PHY, pipeline state machine.</p></div>
+<div class="stage complete"><small>STAGE E</small><b>First scanout</b><p>Физический вывод тестового изображения подтверждён.</p></div>
+<div class="stage active"><small>STAGE F</small><b>Display integration</b><p>WindowServer, modesetting, VBL, sleep/wake.</p></div>
+<div class="stage active"><small>STAGE G–H</small><b>GPU execution</b><p>GT init, engines, contexts, rings, fences, recovery.</p></div>
+<div class="stage"><small>STAGE I</small><b>2D / render accel</b><p>BCS blits, RCS render, IOSurface interop.</p></div>
+<div class="stage"><small>STAGE J+</small><b>Metal integration</b><p>Private ABI research, shader compiler, real GPU workloads.</p></div>
+</section>
+<div class="section-head" id="activity"><h2>Последние изменения</h2><p id="commit-ref">MAIN BRANCH</p></div>
+<section class="panel"><div class="timeline" id="commits"><div class="commit"><span class="hash">—</span><span class="message">Загрузка истории коммитов…</span><span class="date"></span></div></div></section>
+<div class="section-head"><h2>Крупнейшие исходные файлы</h2><p>По числу строк</p></div>
+<section class="panel"><div id="largest"></div></section>
+<footer class="footer"><span><b>IntelXe</b> · Independent macOS graphics driver research</span><span>Статистика генерируется при сборке · <span class="mono" id="sha">commit —</span></span></footer>
+</main>
+<script>
+const fmt=n=>Number(n||0).toLocaleString('ru-RU');
+fetch('./stats.json').then(r=>{if(!r.ok)throw Error('stats unavailable');return r.json()}).then(s=>{
+ document.getElementById('lines').textContent=fmt(s.totalLines);
+ document.getElementById('files').textContent=fmt(s.sourceFiles);
+ document.getElementById('generated').textContent='Обновлено '+new Date(s.generatedAt).toLocaleString('ru-RU');
+ document.getElementById('sha').textContent='commit '+s.commit.slice(0,7);
+ document.getElementById('commit-ref').textContent=(s.branch||'MAIN').toUpperCase();
+ const max=Math.max(...s.languages.map(x=>x.lines),1);
+ document.getElementById('languages').innerHTML=s.languages.map(x=>'<div class="lang-row"><span class="lang-name">'+x.name+'</span><div class="bar"><i style="width:'+Math.max(2,x.lines/max*100)+'%"></i></div><span class="lang-count">'+fmt(x.lines)+'</span></div>').join('');
+ document.getElementById('commits').innerHTML=s.commits.map(c=>'<div class="commit"><span class="hash">'+c.hash+'</span><span class="message">'+c.message.replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]))+'</span><span class="date">'+new Date(c.date).toLocaleDateString('ru-RU')+'</span></div>').join('');
+ document.getElementById('largest').innerHTML=s.largestFiles.map(f=>'<div class="lang-row"><span class="lang-name" style="overflow-wrap:anywhere">'+f.path+'</span><div class="bar"><i style="width:'+Math.max(2,f.lines/Math.max(...s.largestFiles.map(x=>x.lines))*100)+'%"></i></div><span class="lang-count">'+fmt(f.lines)+'</span></div>').join('');
+}).catch(()=>{document.getElementById('generated').textContent='Метрики появятся после первой сборки';document.getElementById('languages').textContent='Запусти npm run build, чтобы собрать статистику из Git-индекса.'});
+</script></body></html>
