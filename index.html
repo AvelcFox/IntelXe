@@ -39,10 +39,10 @@ a{color:inherit;text-decoration:none}.shell{max-width:1440px;margin:auto;padding
 </section>
 <div class="section-head"><h2>Кодовая база</h2><p id="generated">Сбор статистики…</p></div>
 <section class="metrics">
-<div class="metric"><div class="metric-top">Строки исходного кода <span class="metric-icon">⌘</span></div><div class="metric-value" id="lines">—</div><div class="metric-note">Физические строки · без пустых исключений</div></div>
+<div class="metric"><div class="metric-top">Строки исходного кода <span class="metric-icon">⌘</span></div><div class="metric-value" id="lines">—</div><div class="metric-note">Все строки исходников, включая пустые</div></div>
 <div class="metric"><div class="metric-top">Исходные файлы <span class="metric-icon">▤</span></div><div class="metric-value" id="files">—</div><div class="metric-note">C / C++ / Obj-C++ / scripts</div></div>
 <div class="metric"><div class="metric-top">Компоненты <span class="metric-icon">◈</span></div><div class="metric-value">3</div><div class="metric-note">Kernel · Diagnostics · Metal prototype</div></div>
-<div class="metric"><div class="metric-top">CI build runs <span class="metric-icon">↗</span></div><div class="metric-value">98</div><div class="metric-note">Последний известный run #98 — success</div></div>
+<div class="metric"><div class="metric-top">Последние коммиты <span class="metric-icon">↗</span></div><div class="metric-value" id="commit-count">—</div><div class="metric-note">История main branch</div></div>
 </section>
 <section class="grid-main" id="architecture">
 <div class="panel"><div class="panel-title"><h3>Языки и объём кода</h3><span>LIVE BUILD METRICS</span></div><div id="languages"><div class="lang-row"><span class="lang-name">Загрузка…</span><div class="bar"><i style="width:0"></i></div><span class="lang-count">—</span></div></div></div>
@@ -65,9 +65,9 @@ a{color:inherit;text-decoration:none}.shell{max-width:1440px;margin:auto;padding
 <div class="stage complete"><small>STAGE A–D</small><b>Display foundation</b><p>Topology, AUX/DPCD, PHY, pipeline state machine.</p></div>
 <div class="stage complete"><small>STAGE E</small><b>First scanout</b><p>Физический вывод тестового изображения подтверждён.</p></div>
 <div class="stage active"><small>STAGE F</small><b>Display integration</b><p>WindowServer, modesetting, VBL, sleep/wake.</p></div>
-<div class="stage active"><small>STAGE G–H</small><b>GPU execution</b><p>GT init, engines, contexts, rings, fences, recovery.</p></div>
-<div class="stage"><small>STAGE I</small><b>2D / render accel</b><p>BCS blits, RCS render, IOSurface interop.</p></div>
-<div class="stage"><small>STAGE J+</small><b>Metal integration</b><p>Private ABI research, shader compiler, real GPU workloads.</p></div>
+<div class="stage active"><small>STAGE G–H / O.1</small><b>GPU execution</b><p>RCS0 context, ring recovery, Gen12 commands и экспериментальный render path.</p></div>
+<div class="stage"><small>NEXT</small><b>Verified acceleration</b><p>Подтвердить реальный GPU execution, fences, recovery и BCS/RCS workload.</p></div>
+<div class="stage"><small>STAGE J+</small><b>Metal integration</b><p>Shader compilation, resource lifecycle и end-to-end Metal workloads.</p></div>
 </section>
 <div class="section-head" id="activity"><h2>Последние изменения</h2><p id="commit-ref">MAIN BRANCH</p></div>
 <section class="panel"><div class="timeline" id="commits"><div class="commit"><span class="hash">—</span><span class="message">Загрузка истории коммитов…</span><span class="date"></span></div></div></section>
@@ -80,6 +80,7 @@ const fmt=n=>Number(n||0).toLocaleString('ru-RU');
 fetch('./stats.json').then(r=>{if(!r.ok)throw Error('stats unavailable');return r.json()}).then(s=>{
  document.getElementById('lines').textContent=fmt(s.totalLines);
  document.getElementById('files').textContent=fmt(s.sourceFiles);
+ document.getElementById('commit-count').textContent=fmt(s.commits.length);
  document.getElementById('generated').textContent='Обновлено '+new Date(s.generatedAt).toLocaleString('ru-RU');
  document.getElementById('sha').textContent='commit '+s.commit.slice(0,7);
  document.getElementById('commit-ref').textContent=(s.branch||'MAIN').toUpperCase();
