@@ -57,6 +57,12 @@ const stats = {
 };
 
 await mkdir(path.join(root, "public"), { recursive: true });
-await copyFile(path.join(root, "index.html"), path.join(root, "public/index.html"));
-await writeFile(path.join(root, "public/stats.json"), JSON.stringify(stats, null, 2));
+const privateDir = path.join(root, "public", "intelxe-private-7f2c9a61d4e8b305c7a19f62e0b4d83a");
+await mkdir(privateDir, { recursive: true });
+await copyFile(path.join(root, "index.html"), path.join(privateDir, "index.html"));
+await writeFile(path.join(privateDir, "stats.json"), JSON.stringify(stats, null, 2));
+
+// The public root intentionally contains no dashboard content.
+await writeFile(path.join(root, "public/index.html"), `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow,noarchive"><title>Not found</title></head><body>Not found.</body></html>`);
+await writeFile(path.join(root, "public/robots.txt"), "User-agent: *\\nDisallow: /\\n");
 console.log(`IntelXe dashboard: ${totalLines.toLocaleString()} source lines across ${sourceFiles.length} files`);
