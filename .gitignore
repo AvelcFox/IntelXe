@@ -3,3 +3,7 @@ external/
 *.o
 *.kext/
 .DS_Store
+
+# Python bytecode and cache directories
+__pycache__/
+*.py[cod]
