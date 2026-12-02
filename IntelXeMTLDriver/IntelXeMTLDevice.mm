@@ -200,6 +200,30 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
 - (NSUInteger)allocatedSize { return _allocatedLength; }
 - (void)didModifyRange:(NSRange)range { (void)range; }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
+- (int)responsibleProcess { return 0; }
+- (void)setResponsibleProcess:(int)pid { (void)pid; }
+- (kern_return_t)setOwnerWithIdentity:(task_id_token_t)identity { (void)identity; return KERN_SUCCESS; }
+- (BOOL)isComplete { return YES; }
+- (void)waitUntilComplete {}
+- (BOOL)isPurgeable { return NO; }
+- (BOOL)doesAliasResource:(id<MTLResource>)resource { return resource == self; }
+- (BOOL)doesAliasAllResources:(const id<MTLResource> *)resources count:(NSUInteger)count {
+    (void)resources; (void)count; return NO;
+}
+- (BOOL)doesAliasAnyResources:(const id<MTLResource> *)resources count:(NSUInteger)count {
+    for (NSUInteger i = 0; i < count; ++i) {
+        if (resources && resources[i] == self) return YES;
+    }
+    return NO;
+}
+- (id)annotation { return nil; }
+- (void)setAnnotation:(id)annotation { (void)annotation; }
+- (NSData *)annotationData { return nil; }
+- (void)setAnnotationData:(NSData *)data { (void)data; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLTexture: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeTracked; }
 - (id<MTLHeap>)heap { return nil; }
 - (NSUInteger)heapOffset { return 0U; }
@@ -633,6 +657,30 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return _heapAllocBytes;
 }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return state; }
+- (int)responsibleProcess { return 0; }
+- (void)setResponsibleProcess:(int)pid { (void)pid; }
+- (kern_return_t)setOwnerWithIdentity:(task_id_token_t)identity { (void)identity; return KERN_SUCCESS; }
+- (BOOL)isComplete { return YES; }
+- (void)waitUntilComplete {}
+- (BOOL)isPurgeable { return NO; }
+- (BOOL)doesAliasResource:(id<MTLResource>)resource { return resource == self; }
+- (BOOL)doesAliasAllResources:(const id<MTLResource> *)resources count:(NSUInteger)count {
+    (void)resources; (void)count; return NO;
+}
+- (BOOL)doesAliasAnyResources:(const id<MTLResource> *)resources count:(NSUInteger)count {
+    for (NSUInteger i = 0; i < count; ++i) {
+        if (resources && resources[i] == self) return YES;
+    }
+    return NO;
+}
+- (id)annotation { return nil; }
+- (void)setAnnotation:(id)annotation { (void)annotation; }
+- (NSData *)annotationData { return nil; }
+- (void)setAnnotationData:(NSData *)data { (void)data; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLTexture: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat {
     return pixelFormat == _desc.pixelFormat ? self : nil;
