@@ -851,14 +851,12 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     const uint32_t hwspGgtt    = (fGgttBaseEntry + 0U) << kGgttPageShift;
     const uint32_t ringGgtt    = (fGgttBaseEntry + 1U) << kGgttPageShift;
     const uint32_t scratchGgtt = (fGgttBaseEntry + 5U) << kGgttPageShift;
-    const uint32_t bbGgtt      = (fGgttBaseEntry + 6U) << kGgttPageShift;
     const uint32_t lrcaGgtt    = (fGgttBaseEntry + 8U) << kGgttPageShift;
     const uint64_t pml4Phys    = fPpgtt.pml4PhysAddr();
 
     uint8_t *baseVa = static_cast<uint8_t *>(obj->cpuVirtAddr);
     uint32_t *ring     = reinterpret_cast<uint32_t *>(baseVa + 1U * kGgttPageSize);
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(baseVa + 5U * kGgttPageSize);
-    uint32_t *bb       = reinterpret_cast<uint32_t *>(baseVa + 6U * kGgttPageSize);
     uint32_t *lrcState = reinterpret_cast<uint32_t *>(baseVa + 9U * kGgttPageSize);
 
     const uint32_t seq    = fRcsSubmitSeq + 1U;
@@ -867,18 +865,10 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     scratch[0] = 0U;
     scratch[2] = 0U;
 
-    // Place 3D pipeline commands into the 8 KB GGTT Batch Buffer (Pages 6-7)
-    // and launch via MI_BATCH_BUFFER_START from the Ring Buffer, matching i915/IGT.
-    for (uint32_t i = 0; i < payloadDwordCount; ++i) {
-        bb[i] = dwords[i];
-    }
-    bb[payloadDwordCount] = 0x05000000U; // MI_BATCH_BUFFER_END
-
     uint32_t idx = 0;
-    // MI_BATCH_BUFFER_START (GGTT = bit 8, length = 1 -> 3 DW)
-    ring[idx++] = 0x18800101U;
-    ring[idx++] = bbGgtt;
-    ring[idx++] = 0U;
+    for (uint32_t i = 0; i < payloadDwordCount; ++i) {
+        ring[idx++] = dwords[i];
+    }
 
     // Append MI_STORE_DATA_IMM -> scratch[0] = fence0
     ring[idx++] = 0x10400002U;
@@ -897,7 +887,7 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     if ((idx & 1U) != 0U) {
         ring[idx++] = 0x00000000U;
     }
-    if (idx > ringCapacityDwords) {
+    if (idx != expectedRingDwords || idx > ringCapacityDwords) {
         localRes.failureReason = "rcs_ring_size_mismatch";
         if (outResult) { *outResult = localRes; }
         return false;
