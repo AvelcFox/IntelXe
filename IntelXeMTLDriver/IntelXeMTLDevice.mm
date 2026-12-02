@@ -962,6 +962,37 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)threadsPerGrid; (void)threadsPerThreadgroup;
     if (self.commandFailure) self.commandFailure();
 }
+- (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
+- (MTLDispatchType)dispatchType { return MTLDispatchTypeSerial; }
+- (void)setBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)offset; (void)index; }
+- (void)setBuffers:(const id<MTLBuffer> _Nullable __unsafe_unretained *)buffers offsets:(const NSUInteger *)offsets withRange:(NSRange)range {
+    (void)buffers; (void)offsets; (void)range;
+}
+- (void)setTextures:(const id<MTLTexture> _Nullable __unsafe_unretained *)textures withRange:(NSRange)range {
+    (void)textures; (void)range;
+}
+- (void)setSamplerStates:(const id<MTLSamplerState> _Nullable __unsafe_unretained *)samplers withRange:(NSRange)range {
+    (void)samplers; (void)range;
+}
+- (void)setSamplerState:(id<MTLSamplerState>)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index {
+    (void)sampler; (void)lodMinClamp; (void)lodMaxClamp; (void)index;
+}
+- (void)setSamplerStates:(const id<MTLSamplerState> _Nullable __unsafe_unretained *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range {
+    (void)samplers; (void)lodMinClamps; (void)lodMaxClamps; (void)range;
+}
+- (void)setStageInRegion:(MTLRegion)region { (void)region; }
+- (void)setImageblockWidth:(NSUInteger)width height:(NSUInteger)height { (void)width; (void)height; }
+- (void)memoryBarrierWithScope:(MTLBarrierScope)scope { (void)scope; }
+- (void)memoryBarrierWithResources:(const id<MTLResource> _Nonnull __unsafe_unretained *)resources count:(NSUInteger)count { (void)resources; (void)count; }
+- (void)updateFence:(id<MTLFence>)fence { (void)fence; }
+- (void)waitForFence:(id<MTLFence>)fence { (void)fence; }
+- (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage { (void)resource; (void)usage; }
+- (void)useResources:(const id<MTLResource> _Nonnull __unsafe_unretained *)resources count:(NSUInteger)count usage:(MTLResourceUsage)usage { (void)resources; (void)count; (void)usage; }
+- (void)useHeap:(id<MTLHeap>)heap { (void)heap; }
+- (void)useHeaps:(const id<MTLHeap> _Nonnull __unsafe_unretained *)heaps count:(NSUInteger)count { (void)heaps; (void)count; }
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)string { (void)string; }
 - (void)endEncoding {
     if (_didEndEncoding) return;
     _didEndEncoding = YES;
@@ -1661,6 +1692,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)pushDebugGroup:(NSString *)string { (void)string; }
 - (void)popDebugGroup {}
 - (void)insertDebugSignpost:(NSString *)string { (void)string; }
+- (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
     os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLRenderCommandEncoder: %{public}s", sel_getName(aSelector));
     [super doesNotRecognizeSelector:aSelector];
@@ -1982,6 +2014,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 - (void)pushDebugGroup:(NSString *)string { (void)string; }
 - (void)popDebugGroup {}
 - (void)insertDebugSignpost:(NSString *)string { (void)string; }
+- (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
     os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLBlitCommandEncoder: %{public}s", sel_getName(aSelector));
     [super doesNotRecognizeSelector:aSelector];
@@ -3124,10 +3157,16 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 }
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction error:(NSError * _Nullable __autoreleasing *)error {
-    (void)computeFunction;
-    if (error) *error = [NSError errorWithDomain:@"IntelXeMTLComputePipeline" code:1
-        userInfo:@{NSLocalizedDescriptionKey: @"Gen12 EU compute shader compilation and dispatch are not implemented."}];
-    return nil;
+    if (error) *error = nil;
+    if (!computeFunction) {
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLComputePipeline" code:1
+            userInfo:@{NSLocalizedDescriptionKey: @"A compute function is required."}];
+        return nil;
+    }
+    IntelXeMTLComputePipelineState *cpso = [IntelXeMTLComputePipelineState new];
+    cpso.device = self;
+    cpso.label = computeFunction.name ?: @"IntelXeComputePSO";
+    return cpso;
 }
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError * _Nullable __autoreleasing *)error {
