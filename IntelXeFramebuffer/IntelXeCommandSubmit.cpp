@@ -571,7 +571,9 @@ bool IntelXeCommandSubmit::initializeRcsMocs() {
                                     Regs::kGen12MocsPteL3ccPair);
     const bool l3alloc = fMmio->write32(Regs::kGen12L3Alloc,
                                         (88U << 25) | (32U << 1));
-    fMocsInitialized = mocs0 && mocs1 && l3cc && l3alloc;
+    const bool ffMode2 = fMmio->write32(Regs::kGen12FfMode2, 0xE004E000U);
+    const bool csDbg2  = fMmio->write32(Regs::kGen12CsDebugMode2, 0x00020002U);
+    fMocsInitialized = mocs0 && mocs1 && l3cc && l3alloc && ffMode2 && csDbg2;
     return fMocsInitialized;
 }
 
@@ -989,14 +991,16 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     localRes.headAdvanced = ((localRes.headAfter & 0x001FFFFCU) == tailBytes);
 
     {
-        uint32_t iaV = 0, iaP = 0, vsInv = 0, psInv = 0;
+        uint32_t iaV = 0, iaP = 0, vsInv = 0, psInv = 0, ff2 = 0, l3a = 0;
         (void)fMmio->read32(0x002300U, iaV);
         (void)fMmio->read32(0x002310U, iaP);
         (void)fMmio->read32(0x002320U, vsInv);
         (void)fMmio->read32(0x002348U, psInv);
+        (void)fMmio->read32(Regs::kGen12FfMode2, ff2);
+        (void)fMmio->read32(Regs::kGen12L3Alloc, l3a);
 #ifdef KERNEL
-        IOLog("[IntelXeRcs] fenceOk=%d headAfter=%u IA_V=%u IA_P=%u VS=%u PS=%u\n",
-              localRes.fenceOk ? 1 : 0, localRes.headAfter, iaV, iaP, vsInv, psInv);
+        IOLog("[IntelXeRcs] fenceOk=%d headAfter=%u IA_V=%u IA_P=%u VS=%u PS=%u ff2=0x%x l3a=0x%x\n",
+              localRes.fenceOk ? 1 : 0, localRes.headAfter, iaV, iaP, vsInv, psInv, ff2, l3a);
 #endif
     }
 
