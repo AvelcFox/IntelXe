@@ -3,7 +3,7 @@ name: Native macOS KEXT Build
 on:
   push:
     branches:
-      - fix/gen12-pipeline-dispatch
+      - main
     paths:
       - .github/workflows/macos-kext-build.yml
       - CMakeLists.txt
