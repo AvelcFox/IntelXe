@@ -868,9 +868,17 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     scratch[2] = 0U;
 
     uint32_t idx = 0;
+    ring[idx++] = 0x00800000U; // MI_SET_PREDICATE (OFF)
     for (uint32_t i = 0; i < payloadDwordCount; ++i) {
         ring[idx++] = dwords[i];
     }
+
+    // Store IA_VERTICES_COUNT (0x2300) in-ring to scratch[4] (GGTT)
+    scratch[4] = 0xDEADBEEFU;
+    ring[idx++] = 0x12400002U;
+    ring[idx++] = 0x00002300U;
+    ring[idx++] = scratchGgtt + 16U;
+    ring[idx++] = 0U;
 
     // Append MI_STORE_DATA_IMM -> scratch[0] = fence0
     ring[idx++] = 0x10400002U;
@@ -889,7 +897,7 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     if ((idx & 1U) != 0U) {
         ring[idx++] = 0x00000000U;
     }
-    if (idx != expectedRingDwords || idx > ringCapacityDwords) {
+    if (idx > ringCapacityDwords) {
         localRes.failureReason = "rcs_ring_size_mismatch";
         if (outResult) { *outResult = localRes; }
         return false;
@@ -999,8 +1007,8 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         (void)fMmio->read32(Regs::kGen12FfMode2, ff2);
         (void)fMmio->read32(Regs::kGen12L3Alloc, l3a);
 #ifdef KERNEL
-        IOLog("[IntelXeRcs] fenceOk=%d headAfter=%u IA_V=%u IA_P=%u VS=%u PS=%u ff2=0x%x l3a=0x%x\n",
-              localRes.fenceOk ? 1 : 0, localRes.headAfter, iaV, iaP, vsInv, psInv, ff2, l3a);
+        IOLog("[IntelXeRcs] fenceOk=%d headAfter=%u IA_V=%u(ring=0x%x) IA_P=%u VS=%u PS=%u ff2=0x%x l3a=0x%x\n",
+              localRes.fenceOk ? 1 : 0, localRes.headAfter, iaV, scratch[4], iaP, vsInv, psInv, ff2, l3a);
 #endif
     }
 
