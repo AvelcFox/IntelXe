@@ -33,7 +33,9 @@ constexpr uint32_t kRcs3DStateUrbDs           = 0x78320000U;
 constexpr uint32_t kRcs3DStateUrbGs           = 0x78330000U;
 constexpr uint32_t kRcs3DStateDepthBuffer     = 0x78050006U;
 constexpr uint32_t kRcs3DStateRaster          = 0x78500003U;
-constexpr uint32_t kRcs3DStateWmDepthStencil  = 0x78490002U;
+constexpr uint32_t kRcs3DStateWmDepthStencil  = 0x78480002U;
+constexpr uint32_t kRcs3DStateVfInstancing    = 0x78490001U;
+constexpr uint32_t kRcs3DStateVfSgvs          = 0x784A0000U;
 constexpr uint32_t kRcs3DStatePrimReplication = 0x786C0001U;
 constexpr uint32_t kRcs3DStateVfStatistics    = 0x780B0001U;
 constexpr uint32_t kRcs3DStatePushConstVs     = 0x79120000U;
@@ -80,6 +82,8 @@ inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
         case kRcs3DStateDepthBuffer: return 8U;
         case kRcs3DStateRaster: return 5U;
         case kRcs3DStateWmDepthStencil: return 4U;
+        case kRcs3DStateVfInstancing: return 3U;
+        case kRcs3DStateVfSgvs: return 2U;
         case kRcs3DStatePrimReplication: return 3U;
         case kRcs3DStateVfStatistics: return 1U;
         case kRcs3DStatePushConstVs:
@@ -267,6 +271,8 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             case kRcs3DStateGs:
             case kRcs3DStateStreamout:
             case kRcs3DStateMultisample:
+            case kRcs3DStateVfInstancing:
+            case kRcs3DStateVfSgvs:
                 for (uint32_t j = 1U; j < packetDwords; ++j) {
                     if (dwords[offset + j] != 0U) return false;
                 }

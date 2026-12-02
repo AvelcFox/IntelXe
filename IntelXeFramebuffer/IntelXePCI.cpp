@@ -250,8 +250,7 @@ bool IntelXePCI::start(IOService *provider) {
                     bool cmdOk = false;
                     if (fBcsCtx.initialize(&fMmio, &fHwGgtt, &fGopMemMgr, cmdBaseEntry,
                                            frontOff, fbMemObjId, fbPages, fbStride)) {
-                        const IntelXe::XeBlitRect initRect {760U, 440U, 1160U, 640U, 0x00FF8000U};
-                        cmdOk = fBcsCtx.submitBlitBatch(&initRect, 1U, false, &cmdRes);
+                        cmdOk = fBcsCtx.submitBlitBatch(nullptr, 0U, false, &cmdRes);
 
                         // Stage H.5: 3D Render Engine (RCS0) Execlists LRCA smoke test
                         IntelXe::RcsSubmitResult rcsRes {};

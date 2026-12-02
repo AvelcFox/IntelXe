@@ -126,10 +126,19 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     emit(k3DStateWm);
     emit(0x00000000U);
 
-    // 3DSTATE_WM_DEPTH_STENCIL (4 DW): depth/stencil test disabled
-    emit(0x78490002U);
+    // 3DSTATE_WM_DEPTH_STENCIL (4 DW, opcode 0x78480002): depth/stencil test disabled
+    emit(0x78480002U);
     emit(0x00000000U);
     emit(0x00000000U);
+    emit(0x00000000U);
+
+    // 3DSTATE_VF_INSTANCING (3 DW, opcode 0x78490001): instancing disabled on VE 0
+    emit(0x78490001U);
+    emit(0x00000000U);
+    emit(0x00000000U);
+
+    // 3DSTATE_VF_SGVS (2 DW, opcode 0x784A0000): system-generated values disabled
+    emit(0x784A0000U);
     emit(0x00000000U);
 
     // 3DSTATE_PRIMITIVE_REPLICATION (3 DW): single-view ReplicaMask=1
