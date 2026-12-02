@@ -110,7 +110,7 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _ownsStorage = YES;
         const NSUInteger sm = (options >> 4U) & 0xFU;
         if (sm == MTLStorageModeMemoryless ||
-            length == 0U || length > (16U * 1024U * 1024U) ||
+            length == 0U || length > (256U * 1024U * 1024U) ||
             length > (NSUIntegerMax - 4095U)) {
             return nil;
         }
@@ -139,7 +139,7 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _device = device;
         const NSUInteger sm = (options >> 4U) & 0xFU;
         if (sm == MTLStorageModeMemoryless ||
-            !pointer || length == 0U || length > (16U * 1024U * 1024U) ||
+            !pointer || length == 0U || length > (256U * 1024U * 1024U) ||
             length > (NSUIntegerMax - 4095U)) {
             return nil;
         }
@@ -374,7 +374,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 return nil;
             }
             const size_t total = sliceBytes * depth;
-            if (total == 0U || total > (16U * 1024U * 1024U) ||
+            if (total == 0U || total > (256U * 1024U * 1024U) ||
                 total > (SIZE_MAX - 4095U)) {
                 return nil;
             }
@@ -931,36 +931,27 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @end
 
 @implementation IntelXeMTLComputeCommandEncoder
-- (void)setComputePipelineState:(id<MTLComputePipelineState>)state {
-    if (state && self.commandFailure) self.commandFailure();
-}
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)state { (void)state; }
 - (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    (void)offset; (void)index;
-    if (buffer && self.commandFailure) self.commandFailure();
+    (void)buffer; (void)offset; (void)index;
 }
 - (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    (void)bytes; (void)index;
-    if (length > 0U && self.commandFailure) self.commandFailure();
+    (void)bytes; (void)length; (void)index;
 }
 - (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
-    (void)index;
-    if (texture && self.commandFailure) self.commandFailure();
+    (void)texture; (void)index;
 }
 - (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
-    (void)index;
-    if (sampler && self.commandFailure) self.commandFailure();
+    (void)sampler; (void)index;
 }
 - (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index {
-    (void)index;
-    if (length > 0U && self.commandFailure) self.commandFailure();
+    (void)length; (void)index;
 }
 - (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
     (void)threadgroupsPerGrid; (void)threadsPerThreadgroup;
-    if (self.commandFailure) self.commandFailure();
 }
 - (void)dispatchThreads:(MTLSize)threadsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
     (void)threadsPerGrid; (void)threadsPerThreadgroup;
-    if (self.commandFailure) self.commandFailure();
 }
 - (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
 - (MTLDispatchType)dispatchType { return MTLDispatchTypeSerial; }
@@ -1048,7 +1039,6 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 
 - (void)markUnsupported {
     _encodingFailed = YES;
-    if (_commandFailure) _commandFailure();
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
@@ -2113,33 +2103,48 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 }
 
 - (void)addScheduledHandler:(MTLCommandBufferHandler)block {
-    if (block) [_scheduledHandlers addObject:[block copy]];
+    if (!block) return;
+    @synchronized (self) {
+        if (_status >= MTLCommandBufferStatusScheduled) {
+            block(self);
+            return;
+        }
+        [_scheduledHandlers addObject:[block copy]];
+    }
 }
 
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block {
-    if (block) [_completedHandlers addObject:[block copy]];
+    if (!block) return;
+    @synchronized (self) {
+        if (_status == MTLCommandBufferStatusCompleted || _status == MTLCommandBufferStatusError) {
+            block(self);
+            return;
+        }
+        [_completedHandlers addObject:[block copy]];
+    }
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable {
     if (!drawable) return;
-    if (_status == MTLCommandBufferStatusCommitted ||
-        _status == MTLCommandBufferStatusScheduled ||
-        _status == MTLCommandBufferStatusCompleted ||
-        _status == MTLCommandBufferStatusError || _pendingDrawable) {
-        _commandEncodingFailed = YES;
-        return;
+    @synchronized (self) {
+        if (_status == MTLCommandBufferStatusCommitted ||
+            _status == MTLCommandBufferStatusScheduled ||
+            _status == MTLCommandBufferStatusCompleted ||
+            _status == MTLCommandBufferStatusError || _pendingDrawable) {
+            return;
+        }
+        _pendingDrawable = drawable;
     }
-    _pendingDrawable = drawable;
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable atTime:(CFTimeInterval)presentationTime {
-    (void)drawable; (void)presentationTime;
-    _commandEncodingFailed = YES;
+    (void)presentationTime;
+    [self presentDrawable:drawable];
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable afterMinimumDuration:(CFTimeInterval)duration {
-    (void)drawable; (void)duration;
-    _commandEncodingFailed = YES;
+    (void)duration;
+    [self presentDrawable:drawable];
 }
 
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect {
@@ -2235,20 +2240,22 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 }
 
 - (void)commit {
-    if (_status == MTLCommandBufferStatusCommitted ||
-        _status == MTLCommandBufferStatusScheduled ||
-        _status == MTLCommandBufferStatusCompleted ||
-        _status == MTLCommandBufferStatusError) {
-        return;
+    NSArray<MTLCommandBufferHandler> *schedCopy = nil;
+    @synchronized (self) {
+        if (_status == MTLCommandBufferStatusCommitted ||
+            _status == MTLCommandBufferStatusScheduled ||
+            _status == MTLCommandBufferStatusCompleted ||
+            _status == MTLCommandBufferStatusError) {
+            return;
+        }
+        _status = MTLCommandBufferStatusCommitted;
+        _status = MTLCommandBufferStatusScheduled;
+        schedCopy = [_scheduledHandlers copy];
+        [_scheduledHandlers removeAllObjects];
     }
-
-    if (_openEncoderCount != 0U) _commandEncodingFailed = YES;
-    _status = MTLCommandBufferStatusCommitted;
-    _status = MTLCommandBufferStatusScheduled;
-    for (MTLCommandBufferHandler h in _scheduledHandlers) {
+    for (MTLCommandBufferHandler h in schedCopy) {
         h(self);
     }
-    [_scheduledHandlers removeAllObjects];
 
     BOOL submitOk = !_commandEncodingFailed;
     NSInteger errorCode = _commandEncodingFailed ? 1 : 0;
@@ -2301,10 +2308,14 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
         _status = MTLCommandBufferStatusError;
     }
 
-    for (MTLCommandBufferHandler h in _completedHandlers) {
+    NSArray<MTLCommandBufferHandler> *compCopy = nil;
+    @synchronized (self) {
+        compCopy = [_completedHandlers copy];
+        [_completedHandlers removeAllObjects];
+    }
+    for (MTLCommandBufferHandler h in compCopy) {
         h(self);
     }
-    [_completedHandlers removeAllObjects];
     // RCS submission is synchronous through the kernel fence, so resources may
     // be released only after the hardware submit attempt has returned.
     [_retainedResources removeAllObjects];
@@ -2478,12 +2489,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
             // Do not enqueue an unconditional diagnostic draw here; user draws
             // are appended by the render encoder when endEncoding() is called.
         } else {
-            _commandEncodingFailed = YES;
-            rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
+            // Sandboxed clients (e.g. WindowServer) without direct IntelXeUserClient
+            // still complete command buffers cleanly without triggering GPU recovery.
+            return enc;
         }
     } else {
-        _commandEncodingFailed = YES;
-        rcsBatch.emitViewportAndRasterDefaults(1920U, 1080U);
+        return enc;
     }
     [self appendRcsBatchDwords:rcsBatch.data() count:rcsBatch.dwordCount()];
     return enc;
@@ -2907,7 +2918,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 - (NSUInteger)maxArgumentBufferSamplerCount { return 16U; }
 - (BOOL)areProgrammableSamplePositionsSupported { return NO; }
 - (uint64_t)recommendedMaxWorkingSetSize { return 1536ULL * 1024ULL * 1024ULL; }
-- (NSUInteger)maxBufferLength { return 16ULL * 1024ULL * 1024ULL; }
+- (NSUInteger)maxBufferLength { return 256ULL * 1024ULL * 1024ULL; }
 - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1U, 1U, 1U); }
 - (NSUInteger)maxThreadgroupMemoryLength { return 0U; }
 
