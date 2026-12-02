@@ -139,12 +139,22 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
 
     // 3DSTATE_VF_STATISTICS (1 DW): enable vertex/PS counters
     emit(0x780B0001U);
+
+    // Disable unused geometry stages cleanly (HS, TE, DS, GS, STREAMOUT)
+    emit(0x781B0005U); emit(0U); emit(0U); emit(0U); emit(0U); emit(0U); emit(0U); // 3DSTATE_HS (7 DW)
+    emit(0x781C0003U); emit(0U); emit(0U); emit(0U); emit(0U);                     // 3DSTATE_TE (5 DW)
+    emit(0x781D0009U); for (int i = 0; i < 10; ++i) emit(0U);                      // 3DSTATE_DS (11 DW)
+    emit(0x78110008U); for (int i = 0; i < 9; ++i) emit(0U);                       // 3DSTATE_GS (10 DW)
+    emit(0x781E0003U); emit(0U); emit(0U); emit(0U); emit(0U);                     // 3DSTATE_STREAMOUT (5 DW)
+    emit(0x780D0000U); emit(0U);                                                   // 3DSTATE_MULTISAMPLE (2 DW)
+    emit(0x78180000U); emit(1U);                                                   // 3DSTATE_SAMPLE_MASK (2 DW, mask=1)
 }
 
 void Gen12BatchBuilder::emitVertexBuffers(uint64_t vertexBufGpuVa, uint32_t strideBytes, uint32_t totalBytes) {
     // Gen12 3DSTATE_VERTEX_BUFFERS (5 DW: header + 1x 4-DW VERTEX_BUFFER_STATE)
+    // DW1: MOCS=1 (bits 22:16), AddressModifyEnable (bit 14), Pitch=strideBytes
     emit(k3DStateVertexBuffers);
-    emit(strideBytes & 0x0FFFU); // VB Index 0, Pitch = strideBytes
+    emit((1U << 16) | (1U << 14) | (strideBytes & 0x0FFFU));
     emit64(vertexBufGpuVa);
     emit(totalBytes);
 }

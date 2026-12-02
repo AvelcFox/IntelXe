@@ -781,6 +781,17 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     (void)fMmio->read32(Regs::kRcs0ExeclistStatusHi, outResult.execlistStatHi);
     outResult.headAdvanced = ((outResult.headAfter & 0x001FFFFCU) == tailBytes);
 
+    uint32_t iaV = 0, iaP = 0, vsInv = 0, psInv = 0;
+    (void)fMmio->read32(0x002300U, iaV);
+    (void)fMmio->read32(0x002310U, iaP);
+    (void)fMmio->read32(0x002320U, vsInv);
+    (void)fMmio->read32(0x002348U, psInv);
+#ifdef KERNEL
+    IOLog("[IntelXeRcsDiag] fenceOk=%d headAfter=%u IA_V=%u IA_P=%u VS=%u PS=%u\n",
+          outResult.fenceOk ? 1 : 0, outResult.headAfter,
+          iaV, iaP, vsInv, psInv);
+#endif
+
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
@@ -978,6 +989,18 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
 
     (void)fMmio->read32(Regs::kRcs0RingHead, localRes.headAfter);
     localRes.headAdvanced = ((localRes.headAfter & 0x001FFFFCU) == tailBytes);
+
+    {
+        uint32_t iaV = 0, iaP = 0, vsInv = 0, psInv = 0;
+        (void)fMmio->read32(0x002300U, iaV);
+        (void)fMmio->read32(0x002310U, iaP);
+        (void)fMmio->read32(0x002320U, vsInv);
+        (void)fMmio->read32(0x002348U, psInv);
+#ifdef KERNEL
+        IOLog("[IntelXeRcs] fenceOk=%d headAfter=%u IA_V=%u IA_P=%u VS=%u PS=%u\n",
+              localRes.fenceOk ? 1 : 0, localRes.headAfter, iaV, iaP, vsInv, psInv);
+#endif
+    }
 
     if (localRes.fenceOk) {
         fRcsSubmitSeq = seq;

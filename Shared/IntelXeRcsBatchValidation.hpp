@@ -42,6 +42,13 @@ constexpr uint32_t kRcs3DStatePushConstDs     = 0x79140000U;
 constexpr uint32_t kRcs3DStatePushConstGs     = 0x79150000U;
 constexpr uint32_t kRcs3DStatePushConstPs     = 0x79160000U;
 constexpr uint32_t kRcs3DStateBtPoolAlloc     = 0x79190002U;
+constexpr uint32_t kRcs3DStateHs              = 0x781B0005U;
+constexpr uint32_t kRcs3DStateTe              = 0x781C0003U;
+constexpr uint32_t kRcs3DStateDs              = 0x781D0009U;
+constexpr uint32_t kRcs3DStateGs              = 0x78110008U;
+constexpr uint32_t kRcs3DStateStreamout       = 0x781E0003U;
+constexpr uint32_t kRcs3DStateMultisample     = 0x780D0000U;
+constexpr uint32_t kRcs3DStateSampleMask      = 0x78180000U;
 constexpr uint32_t kRcs3DPrimitive            = 0x7B000005U;
 
 inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
@@ -81,6 +88,13 @@ inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
         case kRcs3DStatePushConstGs:
         case kRcs3DStatePushConstPs: return 2U;
         case kRcs3DStateBtPoolAlloc: return 4U;
+        case kRcs3DStateHs: return 7U;
+        case kRcs3DStateTe: return 5U;
+        case kRcs3DStateDs: return 11U;
+        case kRcs3DStateGs: return 10U;
+        case kRcs3DStateStreamout: return 5U;
+        case kRcs3DStateMultisample: return 2U;
+        case kRcs3DStateSampleMask: return 2U;
         case kRcs3DPrimitive: return 7U;
         default: return 0U;
     }
@@ -145,7 +159,9 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             case kRcs3DStateVertexBuffers: {
                 const uint64_t address = static_cast<uint64_t>(dwords[offset + 2U]) |
                                          (static_cast<uint64_t>(dwords[offset + 3U]) << 32U);
-                if (dwords[offset + 1U] == 0U || dwords[offset + 1U] > 0x0FFFU ||
+                const uint32_t pitch = dwords[offset + 1U] & 0x0FFFU;
+                const uint32_t allowedFlags = (1U << 16) | (1U << 14);
+                if (pitch == 0U || (dwords[offset + 1U] & ~0x0FFFU) != allowedFlags ||
                     address == 0ULL || (address & 0x3ULL) != 0ULL ||
                     address >= 0x40000000ULL || dwords[offset + 4U] == 0U ||
                     dwords[offset + 4U] > 0x01000000U) {
@@ -244,6 +260,19 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             case kRcs3DStatePushConstGs:
             case kRcs3DStatePushConstPs:
                 if (dwords[offset + 1U] != 0U) return false;
+                break;
+            case kRcs3DStateHs:
+            case kRcs3DStateTe:
+            case kRcs3DStateDs:
+            case kRcs3DStateGs:
+            case kRcs3DStateStreamout:
+            case kRcs3DStateMultisample:
+                for (uint32_t j = 1U; j < packetDwords; ++j) {
+                    if (dwords[offset + j] != 0U) return false;
+                }
+                break;
+            case kRcs3DStateSampleMask:
+                if (dwords[offset + 1U] != 1U) return false;
                 break;
             case kRcs3DPrimitive:
                 if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 3U ||

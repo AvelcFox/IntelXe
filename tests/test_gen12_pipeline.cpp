@@ -50,7 +50,7 @@ static void testStateCommandLengths() {
 
     batch.clear();
     batch.emitViewportAndRasterDefaults(1920U, 1080U);
-    assert(batch.dwordCount() == 23U);
+    assert(batch.dwordCount() == 65U);
     assert(batch.data()[4] == k3DStateSf);
     assert(batch.data()[5] == (1U << 1));
     assert(batch.data()[14] == 0U);
@@ -61,7 +61,7 @@ static void testVertexAndShaderCommandLengths() {
     batch.emitVertexBuffers(0x12345000ULL, 16U, 48U);
     assert(batch.dwordCount() == 5U);
     assert(batch.data()[0] == k3DStateVertexBuffers);
-    assert(batch.data()[1] == 16U);
+    assert(batch.data()[1] == ((1U << 16) | (1U << 14) | 16U));
     assert(batch.data()[2] == 0x12345000U);
     assert(batch.data()[4] == 48U);
 

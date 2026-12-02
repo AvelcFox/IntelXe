@@ -168,6 +168,10 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kGfxFlshCntlGen6:
         case Regs::kGen12GfxTlbInvCr:
         case Regs::kGen12BltTlbInvCr:
+        case 0x002300U: // IA_VERTICES_COUNT
+        case 0x002310U: // IA_PRIMITIVES_COUNT
+        case 0x002320U: // VS_INVOCATIONS_COUNT
+        case 0x002348U: // PS_INVOCATIONS_COUNT
         case Regs::kGen8DePipeIsrA:
         case Regs::kGen8DePipeImrA:
         case Regs::kGen8DePipeIirA:
@@ -241,6 +245,10 @@ bool IntelXeMMIO::isAllowedHardwareWriteReg(uint32_t offset) {
         case Regs::kGfxFlshCntlGen6:
         case Regs::kGen12GfxTlbInvCr:
         case Regs::kGen12BltTlbInvCr:
+        case 0x002300U: // IA_VERTICES_COUNT
+        case 0x002310U: // IA_PRIMITIVES_COUNT
+        case 0x002320U: // VS_INVOCATIONS_COUNT
+        case 0x002348U: // PS_INVOCATIONS_COUNT
         case Regs::kGen8DePipeIirA:
         case Regs::kCurCtlA:
         case Regs::kCurBaseA:
