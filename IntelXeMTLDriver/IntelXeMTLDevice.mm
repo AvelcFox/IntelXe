@@ -2566,8 +2566,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 }
 
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
-    fprintf(stderr, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLDevice: %s\n", sel_getName(aSelector));
-    fflush(stderr);
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLDevice: %{public}s", sel_getName(aSelector));
     [super doesNotRecognizeSelector:aSelector];
 }
 
@@ -2575,6 +2574,34 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 - (BOOL)isHeadless { return NO; }
 - (BOOL)isRemovable { return NO; }
 - (BOOL)hasUnifiedMemory { return YES; }
+- (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
+- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTierNone; }
+- (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier1; }
+- (BOOL)areRasterOrderGroupsSupported { return NO; }
+- (BOOL)supports32BitFloatFiltering { return YES; }
+- (BOOL)supports32BitMSAA { return NO; }
+- (BOOL)supportsQueryTextureLOD { return NO; }
+- (BOOL)supportsBCTextureCompression { return NO; }
+- (BOOL)supportsPullModelInterpolation { return NO; }
+- (BOOL)areBarycentricCoordsSupported { return NO; }
+- (BOOL)supportsShaderBarycentricCoordinates { return NO; }
+- (BOOL)supportsDynamicLibraries { return NO; }
+- (BOOL)supportsRenderDynamicLibraries { return NO; }
+- (BOOL)supportsRaytracing { return NO; }
+- (BOOL)supportsRaytracingFromRender { return NO; }
+- (BOOL)supportsFunctionPointers { return NO; }
+- (BOOL)supportsFunctionPointersFromRender { return NO; }
+- (BOOL)supportsPrimitiveMotionBlur { return NO; }
+- (BOOL)supportsCounterSampling:(MTLCounterSamplingPoint)samplingPoint { (void)samplingPoint; return NO; }
+- (NSUInteger)currentAllocatedSize { return 0U; }
+- (uint64_t)maxTransferRate { return 0ULL; }
+- (uint64_t)peerGroupID { return 0ULL; }
+- (uint32_t)peerIndex { return 0U; }
+- (uint32_t)peerCount { return 0U; }
+- (MTLDeviceLocation)location { return MTLDeviceLocationBuiltIn; }
+- (NSUInteger)locationNumber { return 0U; }
+- (NSUInteger)maxArgumentBufferSamplerCount { return 16U; }
+- (BOOL)areProgrammableSamplePositionsSupported { return NO; }
 - (uint64_t)recommendedMaxWorkingSetSize { return 1536ULL * 1024ULL * 1024ULL; }
 - (NSUInteger)maxBufferLength { return 16ULL * 1024ULL * 1024ULL; }
 - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1U, 1U, 1U); }
