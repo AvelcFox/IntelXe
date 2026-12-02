@@ -108,7 +108,8 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
         _length = length;
         _options = options;
         _ownsStorage = YES;
-        if (((options >> 4U) & 0xFU) != MTLStorageModeShared ||
+        const NSUInteger sm = (options >> 4U) & 0xFU;
+        if (sm == MTLStorageModeMemoryless ||
             length == 0U || length > (16U * 1024U * 1024U) ||
             length > (NSUIntegerMax - 4095U)) {
             return nil;
@@ -136,7 +137,8 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
     self = [super init];
     if (self) {
         _device = device;
-        if (((options >> 4U) & 0xFU) != MTLStorageModeShared ||
+        const NSUInteger sm = (options >> 4U) & 0xFU;
+        if (sm == MTLStorageModeMemoryless ||
             !pointer || length == 0U || length > (16U * 1024U * 1024U) ||
             length > (NSUIntegerMax - 4095U)) {
             return nil;
@@ -318,8 +320,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)desc iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane {
     self = [super init];
     if (self) {
-        if (!desc || (!surface && desc.storageMode != MTLStorageModeShared) ||
-            (surface && desc.storageMode == MTLStorageModeMemoryless) ||
+        if (!desc || desc.storageMode == MTLStorageModeMemoryless ||
             desc.textureType != MTLTextureType2D || desc.mipmapLevelCount != 1U ||
             desc.arrayLength != 1U || desc.sampleCount != 1U || desc.depth != 1U ||
             desc.width == 0U || desc.height == 0U) {
