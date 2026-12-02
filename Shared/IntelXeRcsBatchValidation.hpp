@@ -30,6 +30,15 @@ constexpr uint32_t kRcs3DStateUrbDs           = 0x78320000U;
 constexpr uint32_t kRcs3DStateUrbGs           = 0x78330000U;
 constexpr uint32_t kRcs3DStateDepthBuffer     = 0x78050006U;
 constexpr uint32_t kRcs3DStateRaster          = 0x78500003U;
+constexpr uint32_t kRcs3DStateWmDepthStencil  = 0x78490002U;
+constexpr uint32_t kRcs3DStatePrimReplication = 0x786C0001U;
+constexpr uint32_t kRcs3DStateVfStatistics    = 0x780B0001U;
+constexpr uint32_t kRcs3DStatePushConstVs     = 0x79120000U;
+constexpr uint32_t kRcs3DStatePushConstHs     = 0x79130000U;
+constexpr uint32_t kRcs3DStatePushConstDs     = 0x79140000U;
+constexpr uint32_t kRcs3DStatePushConstGs     = 0x79150000U;
+constexpr uint32_t kRcs3DStatePushConstPs     = 0x79160000U;
+constexpr uint32_t kRcs3DStateBtPoolAlloc     = 0x79190002U;
 constexpr uint32_t kRcs3DPrimitive            = 0x7B000005U;
 
 inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
@@ -57,6 +66,15 @@ inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
         case kRcs3DStateUrbGs: return 2U;
         case kRcs3DStateDepthBuffer: return 8U;
         case kRcs3DStateRaster: return 5U;
+        case kRcs3DStateWmDepthStencil: return 4U;
+        case kRcs3DStatePrimReplication: return 3U;
+        case kRcs3DStateVfStatistics: return 1U;
+        case kRcs3DStatePushConstVs:
+        case kRcs3DStatePushConstHs:
+        case kRcs3DStatePushConstDs:
+        case kRcs3DStatePushConstGs:
+        case kRcs3DStatePushConstPs: return 2U;
+        case kRcs3DStateBtPoolAlloc: return 4U;
         case kRcs3DPrimitive: return 7U;
         default: return 0U;
     }
@@ -136,7 +154,7 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             case kRcs3DStateVs:
                 if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0U ||
                     dwords[offset + 3U] != 0U || dwords[offset + 4U] != 0U ||
-                    dwords[offset + 5U] != 0U || dwords[offset + 6U] != 0x00100800U ||
+                    dwords[offset + 5U] != 0U || dwords[offset + 6U] != 0x00200800U ||
                     dwords[offset + 7U] != 0x7E000001U || dwords[offset + 8U] != 0U) {
                     return false;
                 }
@@ -196,6 +214,21 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
             case kRcs3DStateRaster:
                 if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0U ||
                     dwords[offset + 3U] != 0U || dwords[offset + 4U] != 0U) return false;
+                break;
+            case kRcs3DStateWmDepthStencil:
+            case kRcs3DStateBtPoolAlloc:
+                if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0U ||
+                    dwords[offset + 3U] != 0U) return false;
+                break;
+            case kRcs3DStatePrimReplication:
+                if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != (1U << 16)) return false;
+                break;
+            case kRcs3DStatePushConstVs:
+            case kRcs3DStatePushConstHs:
+            case kRcs3DStatePushConstDs:
+            case kRcs3DStatePushConstGs:
+            case kRcs3DStatePushConstPs:
+                if (dwords[offset + 1U] != 0U) return false;
                 break;
             case kRcs3DPrimitive:
                 if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 3U ||

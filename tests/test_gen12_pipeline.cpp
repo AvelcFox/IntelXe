@@ -50,7 +50,7 @@ static void testStateCommandLengths() {
 
     batch.clear();
     batch.emitViewportAndRasterDefaults(1920U, 1080U);
-    assert(batch.dwordCount() == 15U);
+    assert(batch.dwordCount() == 23U);
     assert(batch.data()[4] == k3DStateSf);
     assert(batch.data()[5] == (1U << 1));
     assert(batch.data()[14] == 0U);

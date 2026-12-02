@@ -45,7 +45,7 @@ void Gen12BatchBuilder::emitStateBaseAddress(uint64_t generalBase, uint64_t surf
 }
 
 void Gen12BatchBuilder::emitUrbDefaultPartitioning() {
-    // Tiger Lake Gen12 URB partitioning: VS gets 64 entries @ 128 B starting at 16 KB
+    // 3DSTATE_URB_VS..GS
     emit(k3DStateUrbVs);
     emit((2U << 25) | (1U << 16) | 64U);
     emit(k3DStateUrbHs);
@@ -54,6 +54,16 @@ void Gen12BatchBuilder::emitUrbDefaultPartitioning() {
     emit(4U << 25);
     emit(k3DStateUrbGs);
     emit(4U << 25);
+
+    // Gen12 mandatory push constant allocations (0 = disabled, full URB for VS/PS)
+    emit(0x79120000U); emit(0U); // 3DSTATE_PUSH_CONSTANT_ALLOC_VS
+    emit(0x79130000U); emit(0U); // 3DSTATE_PUSH_CONSTANT_ALLOC_HS
+    emit(0x79140000U); emit(0U); // 3DSTATE_PUSH_CONSTANT_ALLOC_DS
+    emit(0x79150000U); emit(0U); // 3DSTATE_PUSH_CONSTANT_ALLOC_GS
+    emit(0x79160000U); emit(0U); // 3DSTATE_PUSH_CONSTANT_ALLOC_PS
+
+    // Gen12: disable separate binding table pool so PS uses SurfaceStateBaseAddress
+    emit(0x79190002U); emit(0U); emit(0U); emit(0U); // 3DSTATE_BINDING_TABLE_POOL_ALLOC
 }
 
 void Gen12BatchBuilder::emitStatePointers(uint32_t sfClipViewportOff,
@@ -106,6 +116,20 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     // EU dispatch is controlled by the shader-stage state, not forced through WM.
     emit(k3DStateWm);
     emit(0x00000000U);
+
+    // 3DSTATE_WM_DEPTH_STENCIL (4 DW): depth/stencil test disabled
+    emit(0x78490002U);
+    emit(0x00000000U);
+    emit(0x00000000U);
+    emit(0x00000000U);
+
+    // 3DSTATE_PRIMITIVE_REPLICATION (3 DW): single-view ReplicaMask=1
+    emit(0x786C0001U);
+    emit(0x00000000U);
+    emit(1U << 16);
+
+    // 3DSTATE_VF_STATISTICS (1 DW): enable vertex/PS counters
+    emit(0x780B0001U);
 }
 
 void Gen12BatchBuilder::emitVertexBuffers(uint64_t vertexBufGpuVa, uint32_t strideBytes, uint32_t totalBytes) {
@@ -131,7 +155,7 @@ void Gen12BatchBuilder::emitShaderStages(uint64_t vsKernelOffset, uint64_t psKer
     emit64(vsKernelOffset & ~0x3FULL);
     emit(0U);
     emit64(0ULL); // Scratch space
-    emit((1U << 20) | (1U << 11)); // Dispatch GRF Start = 1, URB Read Len = 1
+    emit((2U << 20) | (1U << 11)); // Dispatch GRF Start = 2 (r2..r5), URB Read Len = 1
     emit((63U << 25) | (enableEuDispatch ? 1U : 0U)); // Max Threads = 63, Enable
     emit(0U);
 

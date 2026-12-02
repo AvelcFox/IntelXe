@@ -165,21 +165,21 @@ RenderSurfaceState buildRenderSurfaceStateBGRA8(uint64_t gpuVa, uint32_t width,
 std::vector<uint32_t> assembleGen12PassThroughVs() {
     std::vector<uint32_t> code;
     code.reserve(44);
-    // SIMD8 Vertex Shader (DispatchGRFStart=2, 2 Vertex Elements: [Header(r2..r5), Pos(r6..r9)]):
+    // SIMD8 Vertex Shader (DispatchGRFStart=2, 1 Vertex Element: Pos(r2..r5)):
     //   r1 = URB handles
     //   VUE layout (32 bytes = 8 dwords = 8 GRFs in SIMD8):
     //     r10      = URB handles (r1)
     //     r11..r14 = VUE Header DW0..3 = 0
-    //     r15..r18 = VUE Pos X,Y,Z,W = r6..r9
+    //     r15..r18 = VUE Pos X,Y,Z,W = r2..r5
     appendInst(code, encodeXeMovGrfToGrfU32(10U, 1U, 3U, 0x00U));
     appendInst(code, encodeXeMovGrfImmU32(11U, 3U, 0U, 0x00U));
     appendInst(code, encodeXeMovGrfImmU32(12U, 3U, 0U, 0x00U));
     appendInst(code, encodeXeMovGrfImmU32(13U, 3U, 0U, 0x00U));
     appendInst(code, encodeXeMovGrfImmU32(14U, 3U, 0U, 0x00U));
-    appendInst(code, encodeXeMovGrfToGrfU32(15U, 6U, 3U, 0x00U));
-    appendInst(code, encodeXeMovGrfToGrfU32(16U, 7U, 3U, 0x00U));
-    appendInst(code, encodeXeMovGrfToGrfU32(17U, 8U, 3U, 0x00U));
-    appendInst(code, encodeXeMovGrfToGrfU32(18U, 9U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(15U, 2U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(16U, 3U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(17U, 4U, 3U, 0x00U));
+    appendInst(code, encodeXeMovGrfToGrfU32(18U, 5U, 3U, 0x00U));
     // msgDesc: mlen=9 (r10..r18), rlen=0, header=1, URB_WRITE_SIMD8 (opcode 7)
     const uint32_t urbDesc = (9U << 25) | (1U << 19) | 7U;
     appendInst(code, encodeXeSendEot(kSfidUrb, 3U /* SIMD8 */, 10U, urbDesc, 0U, 0x01U));

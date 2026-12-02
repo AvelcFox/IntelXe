@@ -12,6 +12,13 @@ static uint32_t readLe32(const uint8_t *p) {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
+static uint32_t readBe32(const uint8_t *p) {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8) |
+           static_cast<uint32_t>(p[3]);
+}
+
 static uint64_t readLe64(const uint8_t *p) {
     return static_cast<uint64_t>(readLe32(p)) |
            (static_cast<uint64_t>(readLe32(p + 4)) << 32);
@@ -24,6 +31,25 @@ MetalLibrarySummary inspectMetalBinary(const void *data, size_t length) {
         return out;
     }
     const auto *b = static_cast<const uint8_t *>(data);
+    if (b[0] == 0xCAU && b[1] == 0xFEU && b[2] == 0xBAU && b[3] == 0xBEU) {
+        const uint32_t nfat = readBe32(b + 4);
+        if (nfat > 0U && nfat <= 64U && static_cast<size_t>(nfat) * 20U + 8U <= length) {
+            for (uint32_t i = 0; i < nfat; ++i) {
+                const uint8_t *arch = b + 8U + i * 20U;
+                const uint32_t off = readBe32(arch + 8U);
+                const uint32_t sz = readBe32(arch + 12U);
+                if (off < length && sz >= 8U && static_cast<size_t>(sz) <= length - off) {
+                    const uint8_t *slice = b + off;
+                    if (slice[0] == 'M' && slice[1] == 'T' && slice[2] == 'L' && slice[3] == 'B') {
+                        MetalLibrarySummary sub = inspectMetalBinary(slice, sz);
+                        sub.byteLength = length;
+                        return sub;
+                    }
+                }
+            }
+        }
+        return out;
+    }
     if (b[0] == 'M' && b[1] == 'T' && b[2] == 'L' && b[3] == 'B') {
         out.isMetallib = true;
         out.versionMajor = static_cast<uint32_t>(b[4]) | (static_cast<uint32_t>(b[5]) << 8);

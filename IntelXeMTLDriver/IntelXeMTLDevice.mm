@@ -294,7 +294,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)desc iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane {
     self = [super init];
     if (self) {
-        if (!desc || desc.storageMode != MTLStorageModeShared ||
+        if (!desc || (!surface && desc.storageMode != MTLStorageModeShared) ||
+            (surface && desc.storageMode == MTLStorageModeMemoryless) ||
             desc.textureType != MTLTextureType2D || desc.mipmapLevelCount != 1U ||
             desc.arrayLength != 1U || desc.sampleCount != 1U || desc.depth != 1U ||
             desc.width == 0U || desc.height == 0U) {
@@ -921,7 +922,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                 }
             }
             if (descriptor.depthAttachment.texture || descriptor.stencilAttachment.texture ||
-                descriptor.renderTargetArrayLength != 1U) {
+                descriptor.renderTargetArrayLength > 1U) {
                 [self markUnsupported];
             }
         }
@@ -2568,6 +2569,22 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     return [[IntelXeMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:iosurface plane:plane];
 }
 
+- (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)descriptor {
+    (void)descriptor;
+    return {0U, 1U};
+}
+
+- (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
+    (void)length;
+    (void)options;
+    return {0U, 1U};
+}
+
+- (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor {
+    (void)descriptor;
+    return nil;
+}
+
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
     if (!descriptor) return nil;
     IntelXeMTLSamplerState *s = [IntelXeMTLSamplerState new];
@@ -2657,9 +2674,20 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         return nil;
     }
     if (descriptor.vertexDescriptor != nil) {
-        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:6
-            userInfo:@{NSLocalizedDescriptionKey: @"Custom vertex descriptors are not implemented; the current path accepts float4 position data."}];
-        return nil;
+        BOOL hasCustomVertexDesc = NO;
+        for (NSUInteger i = 0; i < 31U; ++i) {
+            MTLVertexAttributeDescriptor *attr = descriptor.vertexDescriptor.attributes[i];
+            if (attr && attr.format != MTLVertexFormatInvalid &&
+                !(i == 0U && attr.format == MTLVertexFormatFloat4 && attr.offset == 0U && attr.bufferIndex == 0U)) {
+                hasCustomVertexDesc = YES;
+                break;
+            }
+        }
+        if (hasCustomVertexDesc) {
+            if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:6
+                userInfo:@{NSLocalizedDescriptionKey: @"Custom vertex descriptors are not implemented; the current path accepts float4 position data."}];
+            return nil;
+        }
     }
 
     IntelXeMTLRenderPipelineState *pso = [IntelXeMTLRenderPipelineState new];
@@ -2676,7 +2704,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     if (!nsData || nsData.length == 0U) return nil;
     IntelXe::Gen12::MetalLibrarySummary sum =
         IntelXe::Gen12::inspectMetalBinary(nsData.bytes, nsData.length);
-    if (!sum.isMetallib || sum.functionNames.empty()) return nil;
+    if (!sum.isMetallib) return nil;
 
     IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
     lib.device = self;
@@ -2686,7 +2714,6 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
         NSString *name = [NSString stringWithUTF8String:fn.c_str()];
         if (name.length > 0U) [arr addObject:name];
     }
-    if (arr.count == 0U) return nil;
     lib.parsedFunctionNames = arr;
     return lib;
 }
