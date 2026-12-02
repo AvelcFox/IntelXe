@@ -2051,6 +2051,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     __strong NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
     __strong NSMutableArray<id<MTLResource>> *_retainedResources;
     __strong NSMutableArray<dispatch_block_t> *_postSubmitOperations;
+    __strong NSMutableDictionary *_userDictionary;
     __strong NSError *_error;
     __strong id<MTLDrawable> _pendingDrawable;
     std::vector<XeBlitRectWire> _pendingHwBlits;
@@ -2086,6 +2087,7 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
         _completedHandlers = [NSMutableArray new];
         _retainedResources = [NSMutableArray new];
         _postSubmitOperations = [NSMutableArray new];
+        _userDictionary = [NSMutableDictionary new];
     }
     return self;
 }
@@ -2337,7 +2339,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 - (void)setProtectionOptions:(NSUInteger)options { (void)options; }
 - (id)deadlineProfile { return nil; }
 - (void)setDeadlineProfile:(id)profile { (void)profile; }
-- (NSMutableDictionary *)userDictionary { return nil; }
+- (NSMutableDictionary *)userDictionary {
+    @synchronized (self) {
+        if (!_userDictionary) _userDictionary = [NSMutableDictionary new];
+        return _userDictionary;
+    }
+}
 - (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
 - (NSUInteger)listIndex { return 0U; }
 - (void)setListIndex:(NSUInteger)idx { (void)idx; }
@@ -2615,16 +2622,14 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
 }
 
+- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)descriptor {
+    (void)descriptor;
+    return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
+}
+
 - (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)descriptor
                                                error:(NSError * _Nullable __autoreleasing *)error {
-    if (!descriptor || !descriptor.retainedReferences || descriptor.errorOptions != 0U) {
-        if (error) {
-            *error = [NSError errorWithDomain:@"IntelXeMTLCommandQueue" code:1
-                userInfo:@{NSLocalizedDescriptionKey:
-                    @"Only retained command buffers without extended error options are supported."}];
-        }
-        return nil;
-    }
+    (void)descriptor;
     if (error) *error = nil;
     return [[IntelXeMTLCommandBuffer alloc] initWithQueue:self device:_xeDevice];
 }
@@ -2635,6 +2640,18 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 // IntelXeMTLDevice (NSPrincipalClass for IntelXeMTLDriver.bundle)
 // ============================================================================
 
+static NSUncaughtExceptionHandler *gPrevExceptionHandler = nullptr;
+static void intelXeUncaughtExceptionHandler(NSException *exception) {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] UNCAUGHT EXCEPTION: %{public}@ — %{public}@",
+                 exception.name, exception.reason);
+    NSArray<NSString *> *syms = exception.callStackSymbols;
+    NSUInteger lim = syms.count < 16U ? syms.count : 16U;
+    for (NSUInteger i = 0; i < lim; ++i) {
+        os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL]   %{public}@", syms[i]);
+    }
+    if (gPrevExceptionHandler) gPrevExceptionHandler(exception);
+}
+
 @implementation IntelXeMTLDevice
 
 + (void)load {
@@ -2642,6 +2659,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     if (spiProto) {
         class_addProtocol(self, spiProto);
     }
+    gPrevExceptionHandler = NSGetUncaughtExceptionHandler();
+    NSSetUncaughtExceptionHandler(&intelXeUncaughtExceptionHandler);
 }
 
 - (instancetype)initWithAcceleratorPort:(io_service_t)acceleratorPort {
