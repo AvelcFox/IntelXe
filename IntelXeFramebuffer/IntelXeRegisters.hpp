@@ -151,6 +151,7 @@ constexpr uint32_t kGen12MocsPteControl    = 0x00000000U; // LE_0_PAGETABLE | LE
 constexpr uint32_t kGen12MocsPteL3cc       = 0x00000010U; // L3_1_UC
 constexpr uint32_t kGen12MocsPteL3ccPair   =
     kGen12MocsPteL3cc | (kGen12MocsPteL3cc << 16U); // MOCS indices 0 and 1
+constexpr uint32_t kGen12L3Alloc           = 0x0B134U; // TGL L3ALLOC (URB=32, ALL=88)
 
 // --- Stage G: Tiger Lake (Gen12) GT Forcewake & Engine Discovery ---
 constexpr uint32_t kForcewakeRenderGen9     = 0x0A278; // FORCEWAKE_RENDER_GEN9

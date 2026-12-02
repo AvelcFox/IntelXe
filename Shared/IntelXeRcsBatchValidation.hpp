@@ -22,6 +22,9 @@ constexpr uint32_t kRcs3DStateSbe             = 0x781F0004U;
 constexpr uint32_t kRcs3DStatePs              = 0x7820000AU;
 constexpr uint32_t kRcs3DStatePsExtra         = 0x784F0000U;
 constexpr uint32_t kRcs3DStateViewport       = 0x78210000U;
+constexpr uint32_t kRcs3DStateViewportCc     = 0x78230000U;
+constexpr uint32_t kRcs3DStateScissorPtrs    = 0x780F0000U;
+constexpr uint32_t kRcs3DStatePsBlend        = 0x784D0000U;
 constexpr uint32_t kRcs3DStateBlendPointers   = 0x78240000U;
 constexpr uint32_t kRcs3DStateBindingTablePs  = 0x782A0000U;
 constexpr uint32_t kRcs3DStateUrbVs           = 0x78300000U;
@@ -58,6 +61,9 @@ inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
         case kRcs3DStatePs: return 12U;
         case kRcs3DStatePsExtra: return 2U;
         case kRcs3DStateViewport: return 2U;
+        case kRcs3DStateViewportCc: return 2U;
+        case kRcs3DStateScissorPtrs: return 2U;
+        case kRcs3DStatePsBlend: return 2U;
         case kRcs3DStateBlendPointers: return 2U;
         case kRcs3DStateBindingTablePs: return 2U;
         case kRcs3DStateUrbVs:
@@ -155,7 +161,7 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
                 if (dwords[offset + 1U] != 0U || dwords[offset + 2U] != 0U ||
                     dwords[offset + 3U] != 0U || dwords[offset + 4U] != 0U ||
                     dwords[offset + 5U] != 0U || dwords[offset + 6U] != 0x00200800U ||
-                    dwords[offset + 7U] != 0x7E000001U || dwords[offset + 8U] != 0U) {
+                    dwords[offset + 7U] != 0x7E000003U || dwords[offset + 8U] != 0U) {
                     return false;
                 }
                 break;
@@ -189,6 +195,15 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
                 if (dwords[offset + 1U] != 0x80000000U) return false;
                 break;
             case kRcs3DStateViewport:
+                if (dwords[offset + 1U] != 0U) return false;
+                break;
+            case kRcs3DStateViewportCc:
+                if (dwords[offset + 1U] != 0x00C0U) return false;
+                break;
+            case kRcs3DStateScissorPtrs:
+                if (dwords[offset + 1U] != 0x0100U) return false;
+                break;
+            case kRcs3DStatePsBlend:
                 if (dwords[offset + 1U] != 0U) return false;
                 break;
             case kRcs3DStateBlendPointers:

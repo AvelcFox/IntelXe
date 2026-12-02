@@ -216,6 +216,7 @@ bool IntelXeMMIO::isAllowedHardwareWriteReg(uint32_t offset) {
         case Regs::kGen12GlobalMocs0:
         case Regs::kGen12GlobalMocs1:
         case Regs::kGen9LncfcMocs0:
+        case Regs::kGen12L3Alloc:
         case Regs::kDdiAuxCtlA:
         case Regs::kDdiAuxDataA0:
         case 0x64018U:

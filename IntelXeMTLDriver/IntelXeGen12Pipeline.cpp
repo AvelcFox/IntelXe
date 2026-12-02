@@ -77,6 +77,15 @@ void Gen12BatchBuilder::emitStatePointers(uint32_t sfClipViewportOff,
 
     emit(k3DStateBindingTablePs);
     emit(psBindingTableOff & 0x0000FFE0U);
+
+    emit(0x78230000U); // 3DSTATE_VIEWPORT_STATE_POINTERS_CC
+    emit(0x00C0U);
+
+    emit(0x780F0000U); // 3DSTATE_SCISSOR_STATE_POINTERS
+    emit(0x0100U);
+
+    emit(0x784D0000U); // 3DSTATE_PS_BLEND
+    emit(0U);
 }
 
 void Gen12BatchBuilder::emitNullDepthBuffer() {
@@ -156,7 +165,7 @@ void Gen12BatchBuilder::emitShaderStages(uint64_t vsKernelOffset, uint64_t psKer
     emit(0U);
     emit64(0ULL); // Scratch space
     emit((2U << 20) | (1U << 11)); // Dispatch GRF Start = 2 (r2..r5), URB Read Len = 1
-    emit((63U << 25) | (enableEuDispatch ? 1U : 0U)); // Max Threads = 63, Enable
+    emit((63U << 25) | (1U << 1) | (enableEuDispatch ? 1U : 0U)); // Max Threads = 63, VUE OutLen = 1, Enable
     emit(0U);
 
     // 3DSTATE_SBE (6 DW)

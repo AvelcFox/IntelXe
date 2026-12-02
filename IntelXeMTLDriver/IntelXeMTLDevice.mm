@@ -2096,12 +2096,27 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
                 static_cast<float>(targetWidth) * 0.5f,
                 static_cast<float>(targetHeight) * 0.5f,
                 0.0f, 0.0f, 0.0f,
-                -1.0f, 1.0f, -1.0f, 1.0f,
-                0.0f, 0.0f, 0.0f, 1.0f
+                -16384.0f, 16384.0f, -16384.0f, 16384.0f,
+                0.0f,
+                static_cast<float>(targetWidth > 0U ? targetWidth - 1U : 0U),
+                0.0f,
+                static_cast<float>(targetHeight > 0U ? targetHeight - 1U : 0U)
             };
             if (![xeDev uploadRcsStateAtOffset:
                     (IntelXe::Gen12::kHeapDynamicStateOffset + IntelXe::Gen12::kSfClipViewportOffset)
                     data:viewportState size:sizeof(viewportState)]) {
+                _commandEncodingFailed = YES;
+            }
+            const float ccVp[2] = { 0.0f, 1.0f };
+            const uint32_t scissor[2] = {
+                0U,
+                (((targetHeight > 0U ? targetHeight - 1U : 0U) & 0xFFFFU) << 16) |
+                ((targetWidth > 0U ? targetWidth - 1U : 0U) & 0xFFFFU)
+            };
+            if (![xeDev uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapDynamicStateOffset + 0x00C0U)
+                                           data:ccVp size:sizeof(ccVp)] ||
+                ![xeDev uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapDynamicStateOffset + 0x0100U)
+                                           data:scissor size:sizeof(scissor)]) {
                 _commandEncodingFailed = YES;
             }
             rcsBatch.emitStateBaseAddress(heapVa + IntelXe::Gen12::kHeapGeneralStateOffset,
@@ -2378,8 +2393,8 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     float viewport[16] = {
         960.0f, -540.0f, 1.0f, 960.0f,
         540.0f, 0.0f, 0.0f, 0.0f,
-        -1.0f, 1.0f, -1.0f, 1.0f,
-        0.0f, 0.0f, 0.0f, 1.0f
+        -16384.0f, 16384.0f, -16384.0f, 16384.0f,
+        0.0f, 1919.0f, 0.0f, 1079.0f
     };
     ok = ok && [self uploadRcsStateAtOffset:(IntelXe::Gen12::kHeapDynamicStateOffset + IntelXe::Gen12::kSfClipViewportOffset)
                                        data:viewport

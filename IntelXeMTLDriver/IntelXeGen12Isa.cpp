@@ -146,8 +146,8 @@ RenderSurfaceState buildRenderSurfaceStateBGRA8(uint64_t gpuVa, uint32_t width,
     // DW0: SurfaceType = SURFTYPE_2D (1 << 29), SurfaceFormat = B8G8R8A8_UNORM (0x0C0 << 18),
     //      TileMode = LINEAR (0 << 12), HorizontalAlign = 4 (1 << 14), VerticalAlign = 4 (1 << 16)
     st.dw[0] = (1U << 29) | (0x0C0U << 18) | (1U << 16) | (1U << 14);
-    // DW1: MOCS = 2 (Uncached, nonzero required on Gen12!) in [30:24]
-    st.dw[1] = (2U << 24);
+    // DW1: MOCS = 1 (PTE-derived, programmed by kernel initializeRcsMocs) in [30:24]
+    st.dw[1] = (1U << 24);
     // DW2: Height-1 in [29:16], Width-1 in [13:0]
     const uint32_t w = (width > 0U ? width - 1U : 0U) & 0x3FFFU;
     const uint32_t h = (height > 0U ? height - 1U : 0U) & 0x3FFFU;

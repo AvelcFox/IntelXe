@@ -569,7 +569,9 @@ bool IntelXeCommandSubmit::initializeRcsMocs() {
                                       Regs::kGen12MocsPteControl);
     const bool l3cc = fMmio->write32(Regs::kGen9LncfcMocs0,
                                     Regs::kGen12MocsPteL3ccPair);
-    fMocsInitialized = mocs0 && mocs1 && l3cc;
+    const bool l3alloc = fMmio->write32(Regs::kGen12L3Alloc,
+                                        (88U << 25) | (32U << 1));
+    fMocsInitialized = mocs0 && mocs1 && l3cc && l3alloc;
     return fMocsInitialized;
 }
 
