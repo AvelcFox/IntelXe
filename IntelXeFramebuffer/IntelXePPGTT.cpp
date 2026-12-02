@@ -58,7 +58,10 @@ bool IntelXePPGTT::initialize(IntelXeMemoryManager *memMgr) {
     pml4[0] = (pdptPhys & kGgttPteAddrMask) | kPdeFlags;
     pdpt[0] = (pdPhys   & kGgttPteAddrMask) | kPdeFlags;
 
-    memMgr->flushCpuCache(memId);
+    if (!memMgr->flushCpuCache(memId)) {
+        memMgr->release(memId);
+        return false;
+    }
 
     fMemMgr      = memMgr;
     fTableMemId  = memId;
@@ -67,6 +70,7 @@ bool IntelXePPGTT::initialize(IntelXeMemoryManager *memMgr) {
     fPdPhys      = pdPhys;
     for (uint32_t i = 0; i < 512U; ++i) {
         fPdToPtSlot[i] = -1;
+        fPdMappedPages[i] = 0;
     }
     fNextPtIdx   = 0;
     fInitialized = true;
@@ -87,6 +91,7 @@ void IntelXePPGTT::shutdown() {
     }
     for (uint32_t i = 0; i < 512U; ++i) {
         fPdToPtSlot[i] = -1;
+        fPdMappedPages[i] = 0;
     }
     fNextPtIdx   = 0;
     fInitialized = false;
@@ -96,7 +101,9 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
                                    const IntelXeMemoryManager &memMgr,
                                    uint32_t memObjId,
                                    uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || pageCount == 0) {
+    if (!fInitialized || !fMemMgr || &memMgr != fMemMgr ||
+        !memMgr.isInitialized() || pageCount == 0 ||
+        pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
     // Require 2 MB alignment and < 1 GB VA (single PD table)
@@ -111,9 +118,6 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
     }
 
     const uint32_t neededPts = (pageCount + 511U) / 512U;
-    if (neededPts > (kMaxPtPages - fNextPtIdx)) {
-        return false;
-    }
 
     const GpuMemoryObject *tblObj = fMemMgr->getObject(fTableMemId);
     if (!tblObj || !tblObj->cpuVirtAddr) {
@@ -136,17 +140,40 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         }
     }
 
+    // Preflight every target PDE before changing any page-table memory.
+    // A zero PDE with a remembered PT slot is a previously unmapped region;
+    // reuse that slot instead of monotonically consuming the PT pool.
+    uint32_t newPtsRequired = 0;
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
-        const uint32_t ptSlot = fNextPtIdx + ptRel;
-        const uint32_t pdIdx  = startPdIdx + ptRel;
+        const uint32_t pdIdx = startPdIdx + ptRel;
         if (pd[pdIdx] != 0ULL) {
             return false;
         }
+        const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (fPdMappedPages[pdIdx] != 0U) {
+            return false;
+        }
+        if (rememberedSlot < 0) {
+            ++newPtsRequired;
+        } else if (static_cast<uint32_t>(rememberedSlot) >= fNextPtIdx ||
+                   static_cast<uint32_t>(rememberedSlot) >= kMaxPtPages) {
+            return false;
+        }
+    }
+    if (newPtsRequired > (kMaxPtPages - fNextPtIdx)) {
+        return false;
     }
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
-        const uint32_t ptSlot = fNextPtIdx + ptRel;
-        const uint32_t pdIdx  = startPdIdx + ptRel;
+        const uint32_t pdIdx = startPdIdx + ptRel;
+        uint32_t ptSlot = 0;
+        if (fPdToPtSlot[pdIdx] >= 0) {
+            ptSlot = static_cast<uint32_t>(fPdToPtSlot[pdIdx]);
+        } else {
+            ptSlot = fNextPtIdx++;
+            fPdToPtSlot[pdIdx] = static_cast<int16_t>(ptSlot);
+        }
+
         uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
         memset(pt, 0, static_cast<size_t>(kGgttPageSize));
 
@@ -158,18 +185,28 @@ bool IntelXePPGTT::mapMemoryObject(uint64_t gpuVaBase,
         }
 
         pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
-        fPdToPtSlot[pdIdx] = static_cast<int16_t>(ptSlot);
+        fPdMappedPages[pdIdx] = static_cast<uint16_t>(countInPt);
     }
-
-    fNextPtIdx += neededPts;
-    fMemMgr->flushCpuCache(fTableMemId);
+    if (!fMemMgr->flushCpuCache(fTableMemId)) {
+        for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+            const uint32_t pdIdx = startPdIdx + ptRel;
+            const uint32_t ptSlot = static_cast<uint32_t>(fPdToPtSlot[pdIdx]);
+            uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
+            memset(pt, 0, static_cast<size_t>(kGgttPageSize));
+            pd[pdIdx] = 0ULL;
+            fPdMappedPages[pdIdx] = 0U;
+        }
+        (void)fMemMgr->flushCpuCache(fTableMemId);
+        return false;
+    }
     return true;
 }
 
 bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
                                     const uint64_t *physAddrs,
                                     uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || !physAddrs || pageCount == 0) {
+    if (!fInitialized || !fMemMgr || !physAddrs || pageCount == 0 ||
+        pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
     static constexpr uint64_t k2Mb = 2ULL * 1024ULL * 1024ULL;
@@ -194,23 +231,36 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
         }
     }
 
-    uint32_t newPtsRequired = 0;
-    for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
-        const uint32_t pdIdx = startPdIdx + ptRel;
-        if (fPdToPtSlot[pdIdx] < 0) {
-            ++newPtsRequired;
-        }
-    }
-    if (newPtsRequired > (kMaxPtPages - fNextPtIdx)) {
-        return false;
-    }
-
     const GpuMemoryObject *tblObj = fMemMgr->getObject(fTableMemId);
     if (!tblObj || !tblObj->cpuVirtAddr) {
         return false;
     }
     uint8_t *baseVa = static_cast<uint8_t *>(tblObj->cpuVirtAddr);
     uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
+
+    // A PT page belongs to one complete 2 MB VA region. Do not silently
+    // replace an existing mapping: doing so could invalidate another surface
+    // that happens to occupy a different part of the same PT page.
+    uint32_t newPtsRequired = 0;
+    for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+        const uint32_t pdIdx = startPdIdx + ptRel;
+        if (pd[pdIdx] != 0ULL) {
+            return false;
+        }
+        const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        if (fPdMappedPages[pdIdx] != 0U) {
+            return false;
+        }
+        if (rememberedSlot < 0) {
+            ++newPtsRequired;
+        } else if (static_cast<uint32_t>(rememberedSlot) >= fNextPtIdx ||
+                   static_cast<uint32_t>(rememberedSlot) >= kMaxPtPages) {
+            return false;
+        }
+    }
+    if (newPtsRequired > (kMaxPtPages - fNextPtIdx)) {
+        return false;
+    }
 
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
@@ -232,19 +282,34 @@ bool IntelXePPGTT::mapPhysicalPages(uint64_t gpuVaBase,
         }
 
         pd[pdIdx] = (fPtPhys[ptSlot] & kGgttPteAddrMask) | kPdeFlags;
+        fPdMappedPages[pdIdx] = static_cast<uint16_t>(countInPt);
     }
 
-    fMemMgr->flushCpuCache(fTableMemId);
+    if (!fMemMgr->flushCpuCache(fTableMemId)) {
+        for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+            const uint32_t pdIdx = startPdIdx + ptRel;
+            const uint32_t ptSlot = static_cast<uint32_t>(fPdToPtSlot[pdIdx]);
+            uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
+            memset(pt, 0, static_cast<size_t>(kGgttPageSize));
+            pd[pdIdx] = 0ULL;
+            fPdMappedPages[pdIdx] = 0U;
+        }
+        (void)fMemMgr->flushCpuCache(fTableMemId);
+        return false;
+    }
     return true;
 }
 
 bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
-    if (!fInitialized || !fMemMgr || pageCount == 0) {
+    if (!fInitialized || !fMemMgr || pageCount == 0 ||
+        pageCount > (kMaxPtPages * 512U)) {
         return false;
     }
     static constexpr uint64_t k2Mb = 2ULL * 1024ULL * 1024ULL;
     static constexpr uint64_t k1Gb = 1024ULL * 1024ULL * 1024ULL;
-    if ((gpuVaBase & (k2Mb - 1ULL)) != 0ULL || gpuVaBase >= k1Gb) {
+    const uint64_t sizeBytes = static_cast<uint64_t>(pageCount) << kGgttPageShift;
+    if ((gpuVaBase & (k2Mb - 1ULL)) != 0ULL ||
+        gpuVaBase >= k1Gb || sizeBytes > (k1Gb - gpuVaBase)) {
         return false;
     }
     const uint32_t neededPts  = (pageCount + 511U) / 512U;
@@ -259,6 +324,26 @@ bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
     uint8_t *baseVa = static_cast<uint8_t *>(tblObj->cpuVirtAddr);
     uint64_t *pd    = reinterpret_cast<uint64_t *>(baseVa + 2U * kGgttPageSize);
 
+    // Validate the entire range before clearing any PTE. A stale or foreign
+    // PDE must never cause us to erase a page table we do not own.
+    for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
+        const uint32_t pdIdx = startPdIdx + ptRel;
+        const int16_t rememberedSlot = fPdToPtSlot[pdIdx];
+        const uint32_t pageOffset = ptRel * 512U;
+        const uint32_t countInPt = ((pageCount - pageOffset) < 512U)
+                                       ? (pageCount - pageOffset) : 512U;
+        if (rememberedSlot < 0) {
+            return false;
+        }
+        const uint32_t ptSlot = static_cast<uint32_t>(rememberedSlot);
+        if (ptSlot >= fNextPtIdx || ptSlot >= kMaxPtPages ||
+            fPdMappedPages[pdIdx] != countInPt ||
+            pd[pdIdx] == 0ULL ||
+            (pd[pdIdx] & kGgttPteAddrMask) != (fPtPhys[ptSlot] & kGgttPteAddrMask)) {
+            return false;
+        }
+    }
+
     for (uint32_t ptRel = 0; ptRel < neededPts; ++ptRel) {
         const uint32_t pdIdx = startPdIdx + ptRel;
         if (fPdToPtSlot[pdIdx] >= 0) {
@@ -266,11 +351,11 @@ bool IntelXePPGTT::unmapRange(uint64_t gpuVaBase, uint32_t pageCount) {
             uint64_t *pt = reinterpret_cast<uint64_t *>(baseVa + (3U + ptSlot) * kGgttPageSize);
             memset(pt, 0, static_cast<size_t>(kGgttPageSize));
             pd[pdIdx] = 0ULL;
+            fPdMappedPages[pdIdx] = 0;
         }
     }
 
-    fMemMgr->flushCpuCache(fTableMemId);
-    return true;
+    return fMemMgr->flushCpuCache(fTableMemId);
 }
 
 } // namespace IntelXe

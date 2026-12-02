@@ -166,6 +166,8 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kIclDpll0Enable:
         case Regs::kTglDpll0Cfgcr0:
         case Regs::kGfxFlshCntlGen6:
+        case Regs::kGen12GfxTlbInvCr:
+        case Regs::kGen12BltTlbInvCr:
         case Regs::kGen8DePipeIsrA:
         case Regs::kGen8DePipeImrA:
         case Regs::kGen8DePipeIirA:
@@ -209,8 +211,11 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
     }
 }
 
-bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
+bool IntelXeMMIO::isAllowedHardwareWriteReg(uint32_t offset) {
     switch (offset) {
+        case Regs::kGen12GlobalMocs0:
+        case Regs::kGen12GlobalMocs1:
+        case Regs::kGen9LncfcMocs0:
         case Regs::kDdiAuxCtlA:
         case Regs::kDdiAuxDataA0:
         case 0x64018U:
@@ -233,6 +238,8 @@ bool IntelXeMMIO::isAllowedHardwareScanoutReg(uint32_t offset) {
         case Regs::kPlaneSurfLiveA:
         case Regs::kDdiBufCtlA:
         case Regs::kGfxFlshCntlGen6:
+        case Regs::kGen12GfxTlbInvCr:
+        case Regs::kGen12BltTlbInvCr:
         case Regs::kGen8DePipeIirA:
         case Regs::kCurCtlA:
         case Regs::kCurBaseA:
@@ -312,8 +319,8 @@ bool IntelXeMMIO::write32(uint32_t offset, uint32_t value) {
     if (static_cast<uint64_t>(offset) + sizeof(uint32_t) > fMmioLimit) {
         return false;
     }
-    if (!isAllowedHardwareScanoutReg(offset)) {
-        XE_MMIO_LOG("write32(0x%06x) rejected: outside Stage E scanout allowlist", offset);
+    if (!isAllowedHardwareWriteReg(offset)) {
+        XE_MMIO_LOG("write32(0x%06x) rejected: outside hardware write allowlist", offset);
         return false;
     }
 

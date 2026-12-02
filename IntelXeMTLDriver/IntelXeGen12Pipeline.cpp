@@ -24,13 +24,16 @@ void Gen12BatchBuilder::emitPipeControlFlush(uint64_t writeGpuVa, uint32_t immed
 
 void Gen12BatchBuilder::emitStateBaseAddress(uint64_t generalBase, uint64_t surfaceBase,
                                              uint64_t dynamicBase, uint64_t instructionBase) {
+    constexpr uint64_t kModifyEnable = 1ULL;
+    constexpr uint64_t kMocsIndexPte = 1ULL; // Tiger Lake MOCS#1: PTE-derived cache policy
+    constexpr uint64_t kBaseAddressFlags = kModifyEnable | (kMocsIndexPte << 4U);
     emit(kStateBaseAddress);
-    emit64(generalBase | 1ULL);     // DW1-2: General State Base + Modify Enable
-    emit(0U);                       // DW3: Stateless Data Port Access
-    emit64(surfaceBase | 1ULL);     // DW4-5: Surface State Base
-    emit64(dynamicBase | 1ULL);     // DW6-7: Dynamic State Base
-    emit64(0ULL);                   // DW8-9: Indirect Object Base
-    emit64(instructionBase | 1ULL); // DW10-11: Instruction Base
+    emit64(generalBase | kBaseAddressFlags);     // DW1-2: General State Base + MOCS + Modify Enable
+    emit(static_cast<uint32_t>(kMocsIndexPte << 16U)); // DW3: Stateless Data Port Access MOCS
+    emit64(surfaceBase | kBaseAddressFlags);     // DW4-5: Surface State Base + MOCS
+    emit64(dynamicBase | kBaseAddressFlags);    // DW6-7: Dynamic State Base + MOCS
+    emit64(kBaseAddressFlags);                  // DW8-9: Null Indirect Object Base + MOCS
+    emit64(instructionBase | kBaseAddressFlags);// DW10-11: Instruction Base + MOCS
     emit(0x00004001U);              // DW12: General State Buffer Size (4 pages + ModifyEnable)
     emit(0x00004001U);              // DW13: Dynamic State Buffer Size (4 pages + ModifyEnable)
     emit(0x00000001U);              // DW14: Indirect Object Buffer Size
@@ -86,9 +89,9 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     emit(1U << 31);
     emit(0x00000000U);
 
-    // 3DSTATE_SF: ViewportTransformEnable=1
+    // 3DSTATE_SF DW1: ViewportTransformEnable is bit 1 on Gen12.
     emit(k3DStateSf);
-    emit(1U << 12);
+    emit(1U << 1);
     emit(0x00000000U);
     emit(0x00000000U);
 
@@ -99,9 +102,10 @@ void Gen12BatchBuilder::emitViewportAndRasterDefaults(uint32_t width, uint32_t h
     emit(0x00000000U);
     emit(0x00000000U);
 
-    // 3DSTATE_WM: ForceThreadDispatchEnable=ON (bits 20:19 = 2)
+    // 3DSTATE_WM: leave ForceThreadDispatchEnable in Normal mode (00b).
+    // EU dispatch is controlled by the shader-stage state, not forced through WM.
     emit(k3DStateWm);
-    emit(0x00100000U);
+    emit(0x00000000U);
 }
 
 void Gen12BatchBuilder::emitVertexBuffers(uint64_t vertexBufGpuVa, uint32_t strideBytes, uint32_t totalBytes) {
@@ -144,7 +148,8 @@ void Gen12BatchBuilder::emitShaderStages(uint64_t vsKernelOffset, uint64_t psKer
     emit64(psKernelOffset & ~0x3FULL);
     emit(0U);
     emit64(0ULL); // Scratch space
-    emit(63U << 23); // Max Threads per PSD = 63
+    // DW6: Max Threads per PSD = 63; enable SIMD16 pixel dispatch (bit 1).
+    emit((63U << 23) | (1U << 1));
     emit(0U);
     emit64(0ULL); // Kernel Start Pointer 1
     emit64(0ULL); // Kernel Start Pointer 2

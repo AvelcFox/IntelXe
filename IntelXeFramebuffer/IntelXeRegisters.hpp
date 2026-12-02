@@ -2,9 +2,8 @@
 
 #include <stdint.h>
 
-// Verified Intel Tiger Lake (Gen12 / Xe-LP) Display Engine MMIO Register Offsets
-// Sources: Intel Tiger Lake PRM / Linux drivers/gpu/drm/i915
-// NOTE: Stage 2.1 does NOT read or write MMIO yet. These definitions are prepared for Stage 2.2+.
+// Intel Tiger Lake (Gen12 / Xe-LP) MMIO register offsets.
+// Register writes remain gated by IntelXeMMIO's explicit hardware-write allowlist.
 
 namespace IntelXe::Regs {
 
@@ -134,10 +133,24 @@ constexpr uint32_t kCurPosSignBit           = (1U << 15);
 constexpr uint32_t kGfxFlshCntlGen6         = 0x101008; // GFX_FLSH_CNTL_GEN6
 constexpr uint32_t kGfxFlshCntlEn           = (1U << 0);
 
+// --- Gen12 per-engine PPGTT TLB invalidation ---
+constexpr uint32_t kGen12GfxTlbInvCr       = 0x0CED8U; // RCS0 TLB invalidate control
+constexpr uint32_t kGen12BltTlbInvCr       = 0x0CEE4U; // BCS0 TLB invalidate control
+constexpr uint32_t kGen12EngineTlbInvBit   = (1U << 0); // Engine instance 0 request/status
+
 // --- Backlight PWM (BXT/Gen9+ style used on Tiger Lake) ---
 constexpr uint32_t kBxtBlcPwmCtl1       = 0xC8250; // BXT_BLC_PWM_CTL(0): bit 31 = Enable
 constexpr uint32_t kBxtBlcPwmFreq1      = 0xC8254; // BXT_BLC_PWM_FREQ(0)
 constexpr uint32_t kBxtBlcPwmDuty1      = 0xC8258; // BXT_BLC_PWM_DUTY(0)
+
+// --- Gen12 Tiger Lake MOCS cache policy ---
+constexpr uint32_t kGen12GlobalMocs0       = 0x04000U; // GEN12_GLOBAL_MOCS(0)
+constexpr uint32_t kGen12GlobalMocs1       = 0x04004U; // GEN12_GLOBAL_MOCS(1)
+constexpr uint32_t kGen9LncfcMocs0         = 0x0B020U; // GEN9_LNCFCMOCS(0), entries 0 and 1
+constexpr uint32_t kGen12MocsPteControl    = 0x00000000U; // LE_0_PAGETABLE | LE_TC_0_PAGETABLE
+constexpr uint32_t kGen12MocsPteL3cc       = 0x00000010U; // L3_1_UC
+constexpr uint32_t kGen12MocsPteL3ccPair   =
+    kGen12MocsPteL3cc | (kGen12MocsPteL3cc << 16U); // MOCS indices 0 and 1
 
 // --- Stage G: Tiger Lake (Gen12) GT Forcewake & Engine Discovery ---
 constexpr uint32_t kForcewakeRenderGen9     = 0x0A278; // FORCEWAKE_RENDER_GEN9

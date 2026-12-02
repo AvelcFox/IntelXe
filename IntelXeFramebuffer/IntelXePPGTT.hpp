@@ -11,8 +11,8 @@ namespace IntelXe {
 // into a 48-bit Per-Process GTT address space (used by BCS0 2D Blitter and RCS0 3D Engine).
 class IntelXePPGTT {
 public:
-    static constexpr uint32_t kMaxPtPages   = 64U; // Covers up to 128 MB (64 * 512 * 4 KB)
-    static constexpr uint32_t kTotalPages   = 3U + kMaxPtPages; // PML4 + PDPT + PD + PT[0..63]
+    static constexpr uint32_t kMaxPtPages   = 128U; // 256 MB of PT coverage, including framebuffer/heap plus user surfaces
+    static constexpr uint32_t kTotalPages   = 3U + kMaxPtPages; // PML4 + PDPT + PD + PT[0..127]
     static constexpr uint64_t kPtePresent   = (1ULL << 0);
     static constexpr uint64_t kPteWritable  = (1ULL << 1);
     static constexpr uint64_t kPdeFlags     = kPtePresent | kPteWritable;
@@ -53,6 +53,7 @@ private:
     uint64_t              fPdPhys          = 0;
     uint64_t              fPtPhys[kMaxPtPages] {};
     int16_t               fPdToPtSlot[512] {};
+    uint16_t              fPdMappedPages[512] {};
     uint32_t              fNextPtIdx       = 0;
     bool                  fInitialized     = false;
 };

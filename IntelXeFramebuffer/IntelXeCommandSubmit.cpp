@@ -1,4 +1,5 @@
 #include "IntelXeCommandSubmit.hpp"
+#include "../Shared/IntelXeRcsBatchValidation.hpp"
 #include "IntelXeGT.hpp"
 #include "IntelXeRegisters.hpp"
 
@@ -240,6 +241,7 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
     fFbStrideBytes   = fbStrideBytes;
     fSubmitSeq       = 0;
     fShowingBack     = false;
+    fPpgttTlbDirty   = true; // Initial PPGTT tables must be invalidated before the first engine submission.
     fInitialized     = true;
     return true;
 }
@@ -248,6 +250,11 @@ void IntelXeCommandSubmit::shutdown() {
     bool cleanupOk = !fGpuMayBeActive;
     const bool hasBackMapping = fDoubleBuffered && fBackGgttEntry != 0;
     const bool hasContextMapping = fInitialized && fGgttBaseEntry != 0;
+    if (cleanupOk && fInitialized && fPpgtt.isInitialized()) {
+        // The page-table backing itself is about to be released. Do not free it
+        // until both Gen12 engine TLBs have acknowledged invalidation.
+        cleanupOk = invalidateGpuTlbs();
+    }
     if (cleanupOk && (hasBackMapping || hasContextMapping)) {
         if (!fGgtt || !fGgtt->isWritable()) {
             cleanupOk = false;
@@ -307,10 +314,13 @@ void IntelXeCommandSubmit::shutdown() {
     fRcsSubmitSeq    = 0;
     for (uint32_t i = 0; i < kMaxUserSurfaces; ++i) {
         fUserSurfPages[i] = 0;
+        fUserSurfMapped[i] = false;
     }
+    fPpgttTlbDirty   = false;
     fDoubleBuffered  = false;
     fShowingBack     = false;
     fGpuMayBeActive  = false;
+    fMocsInitialized = false;
     fInitialized     = false;
 }
 
@@ -324,6 +334,16 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
 
     if (!fInitialized || !fMmio || !fMemMgr || !fMmio->isWritable()) {
         localRes.failureReason = "ctx_not_initialized";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (fGpuMayBeActive) {
+        localRes.failureReason = "gpu_not_idle";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (fPpgttTlbDirty && !invalidateGpuTlbs()) {
+        localRes.failureReason = "ppgtt_tlb_invalidate_failed";
         if (outResult) { *outResult = localRes; }
         return false;
     }
@@ -442,7 +462,11 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     lrcState[c++] = 0x22094U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x05000000U;
 
-    fMemMgr->flushCpuCache(fMemId);
+    if (!fMemMgr->flushCpuCache(fMemId)) {
+        localRes.failureReason = "context_cache_flush_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
 
     if (!IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9)) {
         localRes.failureReason = "forcewake_gt_failed";
@@ -451,19 +475,22 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
     }
 
     (void)fMmio->read32(Regs::kBcs0RingHead, localRes.headBefore);
-    (void)fMmio->write32(Regs::kBcs0RingHwsPga, hwspGgtt);
-    (void)fMmio->write32(Regs::kBcs0RingModeGen7, Regs::kRingModeRunListSet);
-
+    const bool setupOk = fMmio->write32(Regs::kBcs0RingHwsPga, hwspGgtt) &&
+                         fMmio->write32(Regs::kBcs0RingModeGen7, Regs::kRingModeRunListSet);
     const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
     const uint32_t descHi = ((seq & 0x0007FFFFU) << 1) | 1U;
-
-    const bool wLo = fMmio->write32(Regs::kBcs0ExeclistSq0Lo, descLo);
-    const bool wHi = fMmio->write32(Regs::kBcs0ExeclistSq0Hi, descHi);
-    const bool wCr = fMmio->write32(Regs::kBcs0ExeclistCtrl, 0x00000001U);
-    if (wCr) {
-        fGpuMayBeActive = true;
+    const bool wLo = setupOk && fMmio->write32(Regs::kBcs0ExeclistSq0Lo, descLo);
+    const bool wHi = wLo && fMmio->write32(Regs::kBcs0ExeclistSq0Hi, descHi);
+    if (!wHi) {
+        localRes.failureReason = "bcs_context_program_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+        if (outResult) { *outResult = localRes; }
+        return false;
     }
-    localRes.submitted = (wLo && wHi && wCr);
+    // Treat a failed doorbell write as ambiguous and retain all GPU-visible memory.
+    fGpuMayBeActive = true;
+    const bool wCr = fMmio->write32(Regs::kBcs0ExeclistCtrl, 0x00000001U);
+    localRes.submitted = wCr;
 
     for (uint32_t i = 0; i < kPollTries; ++i) {
         invalidateCacheLine(scratch);
@@ -491,7 +518,9 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
 
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
 
-    // Hardware VSync Page Flip: switch PLANE_SURF_A and wait for PLANE_SURFLIVE_A on VBlank
+    // Hardware VSync Page Flip: switch PLANE_SURF_A and require the live
+    // surface register to confirm the transition before changing buffer ownership.
+    bool flipConfirmed = !(flipAfterSubmit && fDoubleBuffered);
     if (localRes.fenceOk && flipAfterSubmit && fDoubleBuffered) {
         const uint32_t flipReg = targetGgttOffset & Regs::kPlaneSurfAddrMask;
         if (fMmio->write32(Regs::kPlaneSurfA, flipReg)) {
@@ -499,31 +528,119 @@ bool IntelXeCommandSubmit::submitBlitBatch(const XeBlitRect *rects,
                 uint32_t live = 0;
                 if (fMmio->read32(Regs::kPlaneSurfLiveA, live) &&
                     ((live & Regs::kPlaneSurfAddrMask) == flipReg)) {
+                    flipConfirmed = true;
                     break;
                 }
 #ifdef KERNEL
                 IODelay(200);
 #endif
             }
+        }
+        if (flipConfirmed) {
             fShowingBack = drawToBack;
         }
     }
 
     if (localRes.fenceOk) {
-        fGpuMayBeActive = false;
+        // If scanout ownership is ambiguous, block further rendering and keep
+        // both buffers pinned until the controller is reinitialized.
+        fGpuMayBeActive = !flipConfirmed;
+        if (!flipConfirmed) {
+            localRes.failureReason = "page_flip_timeout";
+        }
     } else {
         localRes.failureReason = localRes.headAdvanced ? "head_ok_fence_mismatch" : "execlist_timeout";
     }
     if (outResult) {
         *outResult = localRes;
     }
-    return localRes.fenceOk;
+    return localRes.fenceOk && flipConfirmed;
+}
+
+bool IntelXeCommandSubmit::initializeRcsMocs() {
+    if (fMocsInitialized) return true;
+    if (!fMmio || !fMmio->isWritable()) return false;
+
+    // Tiger Lake MOCS#1 is the PTE-derived policy used by the Gen12 SBA.
+    // Index 0 is reserved; initialize it to the same safe fallback.
+    const bool mocs0 = fMmio->write32(Regs::kGen12GlobalMocs0,
+                                      Regs::kGen12MocsPteControl);
+    const bool mocs1 = fMmio->write32(Regs::kGen12GlobalMocs1,
+                                      Regs::kGen12MocsPteControl);
+    const bool l3cc = fMmio->write32(Regs::kGen9LncfcMocs0,
+                                    Regs::kGen12MocsPteL3ccPair);
+    fMocsInitialized = mocs0 && mocs1 && l3cc;
+    return fMocsInitialized;
+}
+
+bool IntelXeCommandSubmit::invalidateGpuTlbs() {
+    if (!fMmio || !fMmio->isWritable()) {
+        return false;
+    }
+
+    const bool fwGt = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9,
+                                                   Regs::kForcewakeAckGtGen9);
+    if (!fwGt) {
+        return false;
+    }
+    const bool fwRn = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeRenderGen9,
+                                                   Regs::kForcewakeAckRenderGen9);
+    if (!fwRn) {
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9,
+                                          Regs::kForcewakeAckGtGen9);
+        return false;
+    }
+
+    bool ok = fMmio->write32(Regs::kGen12GfxTlbInvCr, Regs::kGen12EngineTlbInvBit) &&
+              fMmio->write32(Regs::kGen12BltTlbInvCr, Regs::kGen12EngineTlbInvBit);
+    if (ok) {
+        bool rcsDone = false;
+        bool bltDone = false;
+        // Gen12 invalidation normally completes well below 100 us. Allow 4 ms
+        // for a slow or power-transitioning device, and fail closed on MMIO errors.
+        for (uint32_t i = 0; i < 400U; ++i) {
+            uint32_t rcs = 0;
+            uint32_t blt = 0;
+            if (!fMmio->read32(Regs::kGen12GfxTlbInvCr, rcs) ||
+                !fMmio->read32(Regs::kGen12BltTlbInvCr, blt)) {
+                ok = false;
+                break;
+            }
+            rcsDone = ((rcs & Regs::kGen12EngineTlbInvBit) == 0U);
+            bltDone = ((blt & Regs::kGen12EngineTlbInvBit) == 0U);
+            if (rcsDone && bltDone) {
+                break;
+            }
+#ifdef KERNEL
+            IODelay(10);
+#endif
+        }
+        ok = ok && rcsDone && bltDone;
+    }
+
+    const bool releaseRn = IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9,
+                                                        Regs::kForcewakeAckRenderGen9);
+    const bool releaseGt = IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9,
+                                                        Regs::kForcewakeAckGtGen9);
+    ok = ok && releaseRn && releaseGt;
+    if (ok) {
+        fPpgttTlbDirty = false;
+    }
+    return ok;
 }
 
 bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     outResult = {};
     if (!fInitialized || !fMmio || !fMemMgr || !fMmio->isWritable()) {
         outResult.failureReason = "ctx_not_initialized";
+        return false;
+    }
+    if (fGpuMayBeActive) {
+        outResult.failureReason = "gpu_not_idle";
+        return false;
+    }
+    if (fPpgttTlbDirty && !invalidateGpuTlbs()) {
+        outResult.failureReason = "ppgtt_tlb_invalidate_failed";
         return false;
     }
     const GpuMemoryObject *obj = fMemMgr->getObject(fMemId);
@@ -603,7 +720,10 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
     lrcState[c++] = 0x02094U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x05000000U;
 
-    fMemMgr->flushCpuCache(fMemId);
+    if (!fMemMgr->flushCpuCache(fMemId)) {
+        outResult.failureReason = "context_cache_flush_failed";
+        return false;
+    }
 
     const bool fwGt = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
     const bool fwRn = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
@@ -613,20 +733,30 @@ bool IntelXeCommandSubmit::runRcsSmokeTest(RcsSubmitResult &outResult) {
         outResult.failureReason = "forcewake_render_failed";
         return false;
     }
+    if (!initializeRcsMocs()) {
+        outResult.failureReason = "rcs_mocs_init_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+        return false;
+    }
 
-    (void)fMmio->write32(Regs::kRcs0RingHwsPga, hwspGgtt);
-    (void)fMmio->write32(Regs::kRcs0RingModeGen7, Regs::kRingModeRunListSet);
-
+    const bool setupOk = fMmio->write32(Regs::kRcs0RingHwsPga, hwspGgtt) &&
+                         fMmio->write32(Regs::kRcs0RingModeGen7, Regs::kRingModeRunListSet);
     const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
     const uint32_t descHi = 0x00000002U; // Context ID 2 for RCS0
-
-    const bool wLo = fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
-    const bool wHi = fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
-    const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
-    if (wCr) {
-        fGpuMayBeActive = true;
+    const bool wLo = setupOk && fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
+    const bool wHi = wLo && fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
+    if (!wHi) {
+        outResult.failureReason = "rcs_context_program_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+        return false;
     }
-    outResult.submitted = (wLo && wHi && wCr);
+    // A failed MMIO write to the submit doorbell is ambiguous: quarantine the
+    // context rather than assuming that the engine did not accept the request.
+    fGpuMayBeActive = true;
+    const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
+    outResult.submitted = wCr;
 
     for (uint32_t i = 0; i < kPollTries; ++i) {
         invalidateCacheLine(scratch);
@@ -668,8 +798,33 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         if (outResult) { *outResult = localRes; }
         return false;
     }
-    if (!dwords || dwordCount == 0 || dwordCount > 1024U) {
+    if (fGpuMayBeActive) {
+        localRes.failureReason = "gpu_not_idle";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (fPpgttTlbDirty && !invalidateGpuTlbs()) {
+        localRes.failureReason = "ppgtt_tlb_invalidate_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    uint32_t payloadDwordCount = 0U;
+    if (!getRcsBatchPayloadDwordCount(dwords, dwordCount, payloadDwordCount)) {
         localRes.failureReason = "invalid_rcs_batch";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    if (!validateRcsBatchCommands(dwords, payloadDwordCount)) {
+        localRes.failureReason = "unsupported_rcs_command";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    const uint32_t ringCapacityDwords =
+        (kRingPages * kGgttPageSize) / static_cast<uint32_t>(sizeof(uint32_t));
+    uint32_t expectedRingDwords = 0U;
+    if (!getRcsBatchRingDwordCount(payloadDwordCount, ringCapacityDwords,
+                                   expectedRingDwords)) {
+        localRes.failureReason = "rcs_ring_capacity_exceeded";
         if (outResult) { *outResult = localRes; }
         return false;
     }
@@ -698,11 +853,9 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     scratch[2] = 0U;
 
     uint32_t idx = 0;
-    // Copy validated Gen12 3D commands inline (skip MI_BATCH_BUFFER_END 0x05000000 since we are in Ring Buffer)
-    for (uint32_t i = 0; i < dwordCount; ++i) {
-        if (dwords[i] == 0x05000000U) {
-            break;
-        }
+    // Strip only the terminal MI_BATCH_BUFFER_END (and its optional pad).
+    // An identical DWORD inside command payload data is not a terminator.
+    for (uint32_t i = 0; i < payloadDwordCount; ++i) {
         ring[idx++] = dwords[i];
     }
 
@@ -723,7 +876,12 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     if ((idx & 1U) != 0U) {
         ring[idx++] = 0x00000000U;
     }
-    const uint32_t tailBytes = idx * 4U;
+    if (idx != expectedRingDwords || idx > ringCapacityDwords) {
+        localRes.failureReason = "rcs_ring_size_mismatch";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
+    const uint32_t tailBytes = idx * static_cast<uint32_t>(sizeof(uint32_t));
     localRes.tailWritten = tailBytes;
 
     memset(lrcState, 0, 256U);
@@ -759,7 +917,11 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
     lrcState[c++] = 0x02094U; lrcState[c++] = 0x00000000U;
     lrcState[c++] = 0x05000000U;
 
-    fMemMgr->flushCpuCache(fMemId);
+    if (!fMemMgr->flushCpuCache(fMemId)) {
+        localRes.failureReason = "context_cache_flush_failed";
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
 
     const bool fwGt = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
     const bool fwRn = IntelXeGT::acquireForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
@@ -770,20 +932,32 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         if (outResult) { *outResult = localRes; }
         return false;
     }
+    if (!initializeRcsMocs()) {
+        localRes.failureReason = "rcs_mocs_init_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+        if (outResult) { *outResult = localRes; }
+        return false;
+    }
 
-    (void)fMmio->write32(Regs::kRcs0RingHwsPga, hwspGgtt);
-    (void)fMmio->write32(Regs::kRcs0RingModeGen7, Regs::kRingModeRunListSet);
-
+    const bool setupOk = fMmio->write32(Regs::kRcs0RingHwsPga, hwspGgtt) &&
+                         fMmio->write32(Regs::kRcs0RingModeGen7, Regs::kRingModeRunListSet);
     const uint32_t descLo = (lrcaGgtt & 0xFFFFF000U) | 0x00000139U;
     const uint32_t descHi = ((seq & 0x0007FFFFU) << 1) | 2U;
-
-    const bool wLo = fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
-    const bool wHi = fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
-    const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
-    if (wCr) {
-        fGpuMayBeActive = true;
+    const bool wLo = setupOk && fMmio->write32(Regs::kRcs0ExeclistSq0Lo, descLo);
+    const bool wHi = wLo && fMmio->write32(Regs::kRcs0ExeclistSq0Hi, descHi);
+    if (!wHi) {
+        localRes.failureReason = "rcs_context_program_failed";
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
+        (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeGtGen9, Regs::kForcewakeAckGtGen9);
+        if (outResult) { *outResult = localRes; }
+        return false;
     }
-    localRes.submitted = (wLo && wHi && wCr);
+    // If the doorbell write reports failure, the hardware acceptance state is
+    // unknown. Keep all context and backing memory quarantined.
+    fGpuMayBeActive = true;
+    const bool wCr = fMmio->write32(Regs::kRcs0ExeclistCtrl, 0x00000001U);
+    localRes.submitted = wCr;
 
     for (uint32_t i = 0; i < kPollTries; ++i) {
         invalidateCacheLine(scratch);
@@ -814,30 +988,55 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
         IOLog("[IntelXeRCS] timeout: head=0x%x tail=0x%x acthd=0x%x instdone=0x%x s0=0x%x s2=0x%x -> resetting RCS0 (GDRST)\n",
               localRes.headAfter, tailBytes, acthd, instdone, localRes.scratch0, localRes.scratch1);
 #endif
-        // Gen12 (Tiger Lake) per-engine RCS0 reset: RING_RESET_CTL (0x20D0) -> GEN6_GDRST (0x941C)
-        (void)fMmio->write32(0x000020D0U, 0x00010001U); // RESET_REQUEST = 1
-        for (uint32_t r = 0; r < 200U; ++r) {
-            uint32_t rctl = 0;
-            if (fMmio->read32(0x000020D0U, rctl) && ((rctl & 0x00000002U) != 0U)) {
-                break;
-            }
+        // Reset is only considered successful after both engine-reset and
+        // render-domain reset acknowledgements have been observed. Never mark
+        // the context idle merely because reset requests were issued.
+        bool ringResetDone = false;
+        bool renderResetDone = false;
+        bool resetOk = fMmio->write32(0x000020D0U, 0x00010001U); // RING_RESET_CTL
+        if (resetOk) {
+            for (uint32_t r = 0; r < 200U; ++r) {
+                uint32_t rctl = 0;
+                if (!fMmio->read32(0x000020D0U, rctl)) {
+                    resetOk = false;
+                    break;
+                }
+                if ((rctl & 0x00000002U) != 0U) {
+                    ringResetDone = true;
+                    break;
+                }
 #ifdef KERNEL
-            IODelay(50);
+                IODelay(50);
 #endif
-        }
-        (void)fMmio->write32(0x0000941CU, 0x00000002U); // GRDOM_RENDER
-        for (uint32_t r = 0; r < 200U; ++r) {
-            uint32_t gdrst = 0;
-            if (fMmio->read32(0x0000941CU, gdrst) && ((gdrst & 0x00000002U) == 0U)) {
-                break;
             }
-#ifdef KERNEL
-            IODelay(50);
-#endif
         }
-        (void)fMmio->write32(0x000020D0U, 0x00010000U); // Clear RESET_REQUEST
-        fGpuMayBeActive = false;
-        localRes.failureReason = localRes.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout";
+        resetOk = resetOk && ringResetDone;
+        if (resetOk && fMmio->write32(0x0000941CU, 0x00000002U)) { // GEN6_GDRST: GRDOM_RENDER
+            for (uint32_t r = 0; r < 200U; ++r) {
+                uint32_t gdrst = 0;
+                if (!fMmio->read32(0x0000941CU, gdrst)) {
+                    resetOk = false;
+                    break;
+                }
+                if ((gdrst & 0x00000002U) == 0U) {
+                    renderResetDone = true;
+                    break;
+                }
+#ifdef KERNEL
+                IODelay(50);
+#endif
+            }
+        } else {
+            resetOk = false;
+        }
+        resetOk = resetOk && renderResetDone;
+        if (!fMmio->write32(0x000020D0U, 0x00010000U)) { // Clear RESET_REQUEST
+            resetOk = false;
+        }
+        fGpuMayBeActive = !resetOk;
+        localRes.failureReason = resetOk
+            ? (localRes.headAdvanced ? "rcs_head_ok_fence_mismatch" : "rcs_execlist_timeout")
+            : "rcs_reset_unconfirmed";
     }
 
     (void)IntelXeGT::releaseForcewake(*fMmio, Regs::kForcewakeRenderGen9, Regs::kForcewakeAckRenderGen9);
@@ -848,7 +1047,8 @@ bool IntelXeCommandSubmit::submitRcsBatch(const uint32_t *dwords, uint32_t dword
 }
 
 bool IntelXeCommandSubmit::uploadRcsStateHeap(uint32_t byteOffset, const void *data, uint32_t byteSize) {
-    if (!fInitialized || !fMemMgr || fRcsHeapMemId == 0 || !data || byteSize == 0) {
+    if (!fInitialized || !fMemMgr || fRcsHeapMemId == 0 || !data || byteSize == 0 ||
+        fGpuMayBeActive) {
         return false;
     }
     if (byteOffset > kRcsStateHeapBytes || byteSize > (kRcsStateHeapBytes - byteOffset)) {
@@ -859,8 +1059,7 @@ bool IntelXeCommandSubmit::uploadRcsStateHeap(uint32_t byteOffset, const void *d
         return false;
     }
     memcpy(static_cast<uint8_t *>(obj->cpuVirtAddr) + byteOffset, data, byteSize);
-    fMemMgr->flushCpuCache(fRcsHeapMemId);
-    return true;
+    return fMemMgr->flushCpuCache(fRcsHeapMemId);
 }
 
 bool IntelXeCommandSubmit::mapUserSurfacePages(const uint64_t *physAddrs,
@@ -869,7 +1068,11 @@ bool IntelXeCommandSubmit::mapUserSurfacePages(const uint64_t *physAddrs,
                                                uint64_t &outGpuVa) {
     outSlot = 0;
     outGpuVa = 0;
-    if (!fInitialized || !physAddrs || pageCount == 0 || pageCount > kMaxUserSurfacePages) {
+    if (!fInitialized || !physAddrs || pageCount == 0 || pageCount > kMaxUserSurfacePages ||
+        fGpuMayBeActive) {
+        return false;
+    }
+    if (fPpgttTlbDirty && !invalidateGpuTlbs()) {
         return false;
     }
     uint32_t freeSlot = kMaxUserSurfaces;
@@ -887,6 +1090,11 @@ bool IntelXeCommandSubmit::mapUserSurfacePages(const uint64_t *physAddrs,
         return false;
     }
     fUserSurfPages[freeSlot] = pageCount;
+    fUserSurfMapped[freeSlot] = true;
+    fPpgttTlbDirty = true;
+    // Keep the mapping and its caller-owned prepared descriptor alive if the
+    // invalidate times out. The next submit retries the invalidate before use.
+    (void)invalidateGpuTlbs();
     outSlot  = freeSlot + 1U; // 1-based handle
     outGpuVa = va;
     return true;
@@ -897,13 +1105,27 @@ bool IntelXeCommandSubmit::unmapUserSurface(uint32_t slot) {
         return false;
     }
     const uint32_t idx = slot - 1U;
-    if (fUserSurfPages[idx] == 0) {
+    if (fUserSurfPages[idx] == 0 || fGpuMayBeActive) {
         return false;
     }
-    const uint64_t va = kUserSurfaceBaseVa + static_cast<uint64_t>(idx) * kUserSurfaceStride;
-    const bool ok = fPpgtt.unmapRange(va, fUserSurfPages[idx]);
+    if (fPpgttTlbDirty && !invalidateGpuTlbs()) {
+        return false;
+    }
+    if (fUserSurfMapped[idx]) {
+        const uint64_t va = kUserSurfaceBaseVa + static_cast<uint64_t>(idx) * kUserSurfaceStride;
+        if (!fPpgtt.unmapRange(va, fUserSurfPages[idx])) {
+            return false;
+        }
+        fUserSurfMapped[idx] = false;
+        fPpgttTlbDirty = true;
+        if (!invalidateGpuTlbs()) {
+            // PTEs are cleared in memory, but keep the descriptor pinned and the
+            // slot reserved until a later call confirms the TLB invalidate.
+            return false;
+        }
+    }
     fUserSurfPages[idx] = 0;
-    return ok;
+    return true;
 }
 
 uint32_t IntelXeCommandSubmit::mappedUserSurfaceCount() const {

@@ -56,12 +56,6 @@ void appendInst(std::vector<uint32_t> &out, const EuInstruction &inst) {
     out.push_back(inst.dw3);
 }
 
-EuInstruction encodeXeNop() {
-    EuInstruction i {};
-    setBits(i, 6, 0, kEuOpNop);
-    return i;
-}
-
 // Exact Intel Xe-LP (Gen12 / Tiger Lake) mov (execSize) r<dstReg>.0<1>:f imm32:f
 // Verified against Mesa src/intel/compiler/gen/xe.json & gen_encoding.cpp
 EuInstruction encodeXeMovGrfImmF32(uint32_t dstReg, uint32_t execSizeLog2, float immVal, uint32_t swsb = 0U) {

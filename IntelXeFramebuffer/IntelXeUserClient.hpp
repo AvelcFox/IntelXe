@@ -21,7 +21,7 @@ class IntelXeUserClient : public IOUserClient {
     OSDeclareDefaultStructors(IntelXeUserClient)
 
 public:
-    static constexpr uint32_t kMaxClientSurfaces = 16U;
+    static constexpr uint32_t kMaxClientSurfaces = 8U;
 
     bool initWithTask(task_t owningTask, void *securityToken, UInt32 type,
                       OSDictionary *properties) override;
