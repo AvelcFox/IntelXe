@@ -9,6 +9,13 @@ constexpr uint32_t kRcsMiBatchBufferEnd = 0x05000000U;
 constexpr uint32_t kRcsMaxBatchDwords = 1024U;
 
 constexpr uint32_t kRcsPipelineSelect3D      = 0x69040300U;
+constexpr uint32_t kRcsPipelineSelectMedia   = 0x69040301U;
+constexpr uint32_t kRcsPipelineSelectGpgpu   = 0x69040302U;
+constexpr uint32_t kRcsMediaVfeState         = 0x70000007U;
+constexpr uint32_t kRcsMediaCurbeLoad        = 0x70010002U;
+constexpr uint32_t kRcsMediaIdLoad           = 0x70020002U;
+constexpr uint32_t kRcsMediaStateFlush       = 0x70040000U;
+constexpr uint32_t kRcsGpgpuWalker           = 0x7105000DU;
 constexpr uint32_t kRcsPipeControl           = 0x7A000004U;
 constexpr uint32_t kRcsStateBaseAddress       = 0x61010014U;
 constexpr uint32_t kRcs3DStateVfTopology      = 0x784B0000U;
@@ -56,7 +63,14 @@ constexpr uint32_t kRcs3DPrimitive            = 0x7B000005U;
 inline uint32_t getRcsAllowedPacketDwordCount(uint32_t header) {
     switch (header) {
         case kRcsMiNoop: return 1U;
-        case kRcsPipelineSelect3D: return 1U;
+        case kRcsPipelineSelect3D:
+        case kRcsPipelineSelectMedia:
+        case kRcsPipelineSelectGpgpu: return 1U;
+        case kRcsMediaVfeState: return 9U;
+        case kRcsMediaCurbeLoad: return 4U;
+        case kRcsMediaIdLoad: return 4U;
+        case kRcsMediaStateFlush: return 2U;
+        case kRcsGpgpuWalker: return 15U;
         case kRcsPipeControl: return 6U;
         case kRcsStateBaseAddress: return 22U;
         case kRcs3DStateVfTopology: return 2U;
@@ -134,22 +148,40 @@ inline bool validateRcsBatchCommands(const uint32_t *dwords, uint32_t dwordCount
 
         // The current Metal path owns a single 64 KB state heap at 48 MB.
         // Do not let a caller redirect state fetches into arbitrary PPGTT VAs.
-        if (header == kRcsStateBaseAddress &&
-            (dwords[offset + 1U] != 0x0300C011U || dwords[offset + 2U] != 0U ||
-             dwords[offset + 3U] != 0x00010000U ||
-             dwords[offset + 4U] != 0x03000011U || dwords[offset + 5U] != 0U ||
-             dwords[offset + 6U] != 0x03004011U || dwords[offset + 7U] != 0U ||
-             dwords[offset + 8U] != 0x00000011U || dwords[offset + 9U] != 0U ||
-             dwords[offset + 10U] != 0x03008011U || dwords[offset + 11U] != 0U ||
-             dwords[offset + 12U] != 0x00004001U ||
-             dwords[offset + 13U] != 0x00004001U ||
-             dwords[offset + 14U] != 0x00000001U ||
-             dwords[offset + 15U] != 0x00004001U ||
-             dwords[offset + 16U] != 0U || dwords[offset + 17U] != 0U ||
-             dwords[offset + 18U] != 0U ||
-             dwords[offset + 19U] != 0U || dwords[offset + 20U] != 0U ||
-             dwords[offset + 21U] != 0U)) {
-            return false;
+        if (header == kRcsStateBaseAddress) {
+            const bool is3dSba =
+                (dwords[offset + 1U] == 0x0300C011U && dwords[offset + 2U] == 0U &&
+                 dwords[offset + 3U] == 0x00010000U &&
+                 dwords[offset + 4U] == 0x03000011U && dwords[offset + 5U] == 0U &&
+                 dwords[offset + 6U] == 0x03004011U && dwords[offset + 7U] == 0U &&
+                 dwords[offset + 8U] == 0x00000011U && dwords[offset + 9U] == 0U &&
+                 dwords[offset + 10U] == 0x03008011U && dwords[offset + 11U] == 0U &&
+                 dwords[offset + 12U] == 0x00004001U &&
+                 dwords[offset + 13U] == 0x00004001U &&
+                 dwords[offset + 14U] == 0x00000001U &&
+                 dwords[offset + 15U] == 0x00004001U &&
+                 dwords[offset + 16U] == 0U && dwords[offset + 17U] == 0U &&
+                 dwords[offset + 18U] == 0U &&
+                 dwords[offset + 19U] == 0U && dwords[offset + 20U] == 0U &&
+                 dwords[offset + 21U] == 0U);
+            const bool isGpgpuSba =
+                (dwords[offset + 1U] == 0x0300C011U && dwords[offset + 2U] == 0U &&
+                 dwords[offset + 3U] == 0x00010000U &&
+                 dwords[offset + 4U] == 0x03000011U && dwords[offset + 5U] == 0U &&
+                 dwords[offset + 6U] == 0x03004011U && dwords[offset + 7U] == 0U &&
+                 dwords[offset + 8U] == 0x00000000U && dwords[offset + 9U] == 0U &&
+                 dwords[offset + 10U] == 0x03008011U && dwords[offset + 11U] == 0U &&
+                 dwords[offset + 12U] == 0xFFFFF001U &&
+                 dwords[offset + 13U] == 0xFFFFF001U &&
+                 dwords[offset + 14U] == 0xFFFFF001U &&
+                 dwords[offset + 15U] == 0xFFFFF001U &&
+                 dwords[offset + 16U] == 0U && dwords[offset + 17U] == 0U &&
+                 dwords[offset + 18U] == 0U &&
+                 dwords[offset + 19U] == 0U && dwords[offset + 20U] == 0U &&
+                 dwords[offset + 21U] == 0U);
+            if (!is3dSba && !isGpgpuSba) {
+                return false;
+            }
         }
 
         // Keep the first hardware renderer deliberately narrow: one known
