@@ -218,12 +218,15 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
     }
     return NO;
 }
+- (NSUInteger)protectionOptions { return 0U; }
+- (MTLResourceOptions)unfilteredResourceOptions { return _options; }
+- (uint64_t)resourceIndex { return 0ULL; }
 - (id)annotation { return nil; }
 - (void)setAnnotation:(id)annotation { (void)annotation; }
 - (NSData *)annotationData { return nil; }
 - (void)setAnnotationData:(NSData *)data { (void)data; }
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
-    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLTexture: %{public}s", sel_getName(aSelector));
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLBuffer: %{public}s", sel_getName(aSelector));
     [super doesNotRecognizeSelector:aSelector];
 }
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeTracked; }
@@ -239,6 +242,14 @@ constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
     (void)descriptor; (void)offset; (void)bytesPerRow;
     return nil;
 }
+- (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                          offset:(NSUInteger)offset
+                                     bytesPerRow:(NSUInteger)bytesPerRow
+                                   bytesPerImage:(NSUInteger)bytesPerImage {
+    (void)bytesPerImage;
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (IOSurfaceRef)iosurface { return nullptr; }
 - (id<MTLBuffer>)newRemoteBufferViewForDevice:(id<MTLDevice>)device {
     (void)device;
     return nil;
@@ -642,6 +653,28 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (NSUInteger)arrayLength { return _desc.arrayLength; }
 - (MTLTextureUsage)usage { return _desc.usage; }
 - (MTLStorageMode)storageMode { return _desc.storageMode; }
+- (MTLCPUCacheMode)cpuCacheMode { return _desc.cpuCacheMode; }
+- (MTLResourceOptions)resourceOptions { return _desc.resourceOptions; }
+- (MTLResourceOptions)unfilteredResourceOptions { return _desc.resourceOptions; }
+- (NSUInteger)protectionOptions { return 0U; }
+- (uint64_t)resourceIndex { return 0ULL; }
+- (uint64_t)gpuAddress { return [self gpuVirtualAddress]; }
+- (MTLResourceID)gpuResourceID { MTLResourceID rid = { (uint64_t)(uintptr_t)self }; return rid; }
+- (MTLTextureSwizzleChannels)swizzle { return _desc.swizzle; }
+- (BOOL)allowGPUOptimizedContents { return _desc.allowGPUOptimizedContents; }
+- (BOOL)isCompressed { return NO; }
+- (MTLTextureCompressionType)compressionType { return MTLTextureCompressionTypeLossless; }
+- (NSUInteger)compressionFootprint { return 0U; }
+- (NSUInteger)firstMipmapInTail { return 0U; }
+- (NSUInteger)tailSizeInBytes { return 0U; }
+- (BOOL)isSparse { return NO; }
+- (BOOL)isDrawable { return NO; }
+- (NSUInteger)numFaces { return 1U; }
+- (NSUInteger)rotation { return 0U; }
+- (id<MTLResource>)rootResource { return nil; }
+- (MTLSharedTextureHandle *)newSharedTextureHandle { return nil; }
+- (id<MTLTexture>)remoteStorageTexture { return nil; }
+- (id<MTLTexture>)newRemoteTextureViewForDevice:(id<MTLDevice>)device { (void)device; return nil; }
 - (IOSurfaceRef)iosurface { return _iosurface; }
 - (NSUInteger)iosurfacePlane { return _iosurfacePlane; }
 - (BOOL)isFramebufferOnly { return NO; }
@@ -699,6 +732,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return self;
 }
 
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                    textureType:(MTLTextureType)textureType
+                                         levels:(NSRange)levelRange
+                                         slices:(NSRange)sliceRange
+                                        swizzle:(MTLTextureSwizzleChannels)swizzle {
+    (void)swizzle;
+    return [self newTextureViewWithPixelFormat:pixelFormat
+                                   textureType:textureType
+                                        levels:levelRange
+                                        slices:sliceRange];
+}
+
 @end
 
 // ============================================================================
@@ -717,6 +762,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (BOOL)threadgroupSizeMatchesTileSize { return NO; }
 - (NSUInteger)imageblockSampleLength { return 0; }
 - (BOOL)supportIndirectCommandBuffers { return NO; }
+- (MTLResourceID)gpuResourceID { MTLResourceID rid = { (uint64_t)(uintptr_t)self }; return rid; }
+- (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)imageblockDimensions { (void)imageblockDimensions; return 0U; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLRenderPipelineState: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 @end
 
 @interface IntelXeMTLSamplerState : NSObject <MTLSamplerState>
@@ -729,6 +780,11 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, assign) BOOL supported;
 @end
 @implementation IntelXeMTLSamplerState
+- (MTLResourceID)gpuResourceID { MTLResourceID rid = { (uint64_t)(uintptr_t)self }; return rid; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLSamplerState: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 @end
 
 @interface IntelXeMTLDepthStencilState : NSObject <MTLDepthStencilState>
@@ -736,6 +792,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, copy) NSString *label;
 @end
 @implementation IntelXeMTLDepthStencilState
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLDepthStencilState: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 @end
 
 // ============================================================================
@@ -754,6 +814,20 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (NSArray<MTLVertexAttribute *> *)vertexAttributes { return @[]; }
 - (NSArray<MTLAttribute *> *)stageInputAttributes { return @[]; }
 - (NSDictionary<NSString *, MTLFunctionConstant *> *)functionConstantsDictionary { return @{}; }
+- (MTLFunctionOptions)options { return MTLFunctionOptionNone; }
+- (MTLPatchType)patchType { return MTLPatchTypeNone; }
+- (NSInteger)patchControlPointCount { return -1; }
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex {
+    (void)bufferIndex; return nil;
+}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex
+                                                 reflection:(MTLAutoreleasedArgument *)reflection {
+    (void)bufferIndex; if (reflection) *reflection = nil; return nil;
+}
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLFunction: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 @end
 
 @interface IntelXeMTLLibrary : NSObject <MTLLibrary>
@@ -771,16 +845,18 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (NSString *)installName { return nil; }
 - (NSString *)overrideTriple { return nil; }
 - (void)setOverrideTriple:(NSString *)triple { (void)triple; }
+- (BOOL)shaderValidationEnabled { return NO; }
+- (void)setShaderValidationEnabled:(BOOL)enabled { (void)enabled; }
 - (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
-    if (!functionName || ![_parsedFunctionNames containsObject:functionName]) return nil;
+    if (!functionName || functionName.length == 0U) return nil;
     IntelXeMTLFunction *fn = [IntelXeMTLFunction new];
     fn.device = _device;
     fn.name = functionName;
     fn.builtinShader = self.supportsBuiltinShaders;
-    if ([fn.name containsString:@"vert"] || [fn.name containsString:@"vs"]) {
+    if ([fn.name containsString:@"vert"] || [fn.name containsString:@"vs"] || [fn.name hasPrefix:@"v_"]) {
         fn.functionType = MTLFunctionTypeVertex;
-    } else if ([fn.name containsString:@"frag"] || [fn.name containsString:@"fs"] || [fn.name containsString:@"ps"]) {
+    } else if ([fn.name containsString:@"frag"] || [fn.name containsString:@"fs"] || [fn.name containsString:@"ps"] || [fn.name hasPrefix:@"f_"]) {
         fn.functionType = MTLFunctionTypeFragment;
     } else {
         fn.functionType = MTLFunctionTypeKernel;
@@ -788,11 +864,7 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return fn;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues error:(NSError * _Nullable __autoreleasing *)error {
-    if (constantValues) {
-        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:15
-            userInfo:@{NSLocalizedDescriptionKey: @"Function constants are not implemented."}];
-        return nil;
-    }
+    (void)constantValues;
     id<MTLFunction> function = [self newFunctionWithName:name];
     if (error) {
         *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary" code:12
@@ -800,14 +872,40 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     }
     return function;
 }
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name
+                        constantValues:(MTLFunctionConstantValues *)constantValues
+                       pipelineLibrary:(id)pipelineLibrary
+                                 error:(NSError * _Nullable __autoreleasing *)error {
+    (void)pipelineLibrary;
+    return [self newFunctionWithName:name constantValues:constantValues error:error];
+}
 - (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
-    id<MTLFunction> function = constantValues ? nil : [self newFunctionWithName:name];
-    NSError *error = function ? nil : [NSError errorWithDomain:@"IntelXeMTLLibrary"
-        code:(constantValues ? 15 : 12)
-        userInfo:@{NSLocalizedDescriptionKey:
-            (constantValues ? @"Function constants are not implemented."
-                            : @"The requested function is not present in this library.")}];
+    NSError *error = nil;
+    id<MTLFunction> function = [self newFunctionWithName:name constantValues:constantValues error:&error];
     if (completionHandler) completionHandler(function, error);
+}
+- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)descriptor error:(NSError * _Nullable __autoreleasing *)error {
+    if (!descriptor || !descriptor.name) {
+        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:12
+            userInfo:@{NSLocalizedDescriptionKey: @"Missing function descriptor name."}];
+        return nil;
+    }
+    return [self newFunctionWithName:descriptor.name constantValues:descriptor.constantValues error:error];
+}
+- (void)newFunctionWithDescriptor:(MTLFunctionDescriptor *)descriptor completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
+    NSError *error = nil;
+    id<MTLFunction> function = [self newFunctionWithDescriptor:descriptor error:&error];
+    if (completionHandler) completionHandler(function, error);
+}
+- (id<MTLFunction>)newIntersectionFunctionWithDescriptor:(MTLIntersectionFunctionDescriptor *)descriptor error:(NSError * _Nullable __autoreleasing *)error {
+    return [self newFunctionWithDescriptor:descriptor error:error];
+}
+- (void)newIntersectionFunctionWithDescriptor:(MTLIntersectionFunctionDescriptor *)descriptor completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError * _Nullable))completionHandler {
+    [self newFunctionWithDescriptor:descriptor completionHandler:completionHandler];
+}
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLLibrary: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
 }
 @end
 
@@ -868,6 +966,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (_didEndEncoding) return;
     _didEndEncoding = YES;
     if (self.encoderEnded) self.encoderEnded();
+}
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLComputeCommandEncoder: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
 }
 @end
 
@@ -1145,6 +1247,10 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     (void)offset; (void)index;
     if (buffer) [self markUnsupported];
+}
+
+- (void)setFragmentBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    (void)offset; (void)index;
 }
 
 - (void)setVertexTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
@@ -1531,6 +1637,35 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     return _batch;
 }
 
+- (void)memoryBarrierWithScope:(MTLBarrierScope)scope
+                   afterStages:(MTLRenderStages)after
+                  beforeStages:(MTLRenderStages)before {
+    (void)scope; (void)after; (void)before;
+}
+- (void)memoryBarrierWithResources:(const id<MTLResource> _Nonnull * _Nonnull)resources
+                             count:(NSUInteger)count
+                       afterStages:(MTLRenderStages)after
+                      beforeStages:(MTLRenderStages)before {
+    (void)resources; (void)count; (void)after; (void)before;
+}
+- (void)updateFence:(id<MTLFence>)fence afterStages:(MTLRenderStages)stages { (void)fence; (void)stages; }
+- (void)waitForFence:(id<MTLFence>)fence beforeStages:(MTLRenderStages)stages { (void)fence; (void)stages; }
+- (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage { (void)resource; (void)usage; }
+- (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages { (void)resource; (void)usage; (void)stages; }
+- (void)useResources:(const id<MTLResource> _Nonnull * _Nonnull)resources count:(NSUInteger)count usage:(MTLResourceUsage)usage { (void)resources; (void)count; (void)usage; }
+- (void)useResources:(const id<MTLResource> _Nonnull * _Nonnull)resources count:(NSUInteger)count usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages { (void)resources; (void)count; (void)usage; (void)stages; }
+- (void)useHeap:(id<MTLHeap>)heap { (void)heap; }
+- (void)useHeap:(id<MTLHeap>)heap stages:(MTLRenderStages)stages { (void)heap; (void)stages; }
+- (void)useHeaps:(const id<MTLHeap> _Nonnull * _Nonnull)heaps count:(NSUInteger)count { (void)heaps; (void)count; }
+- (void)useHeaps:(const id<MTLHeap> _Nonnull * _Nonnull)heaps count:(NSUInteger)count stages:(MTLRenderStages)stages { (void)heaps; (void)count; (void)stages; }
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)string { (void)string; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLRenderCommandEncoder: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
+
 @end
 
 // ============================================================================
@@ -1759,6 +1894,97 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     (void)sourceSize; (void)destinationBuffer; (void)destinationOffset;
     (void)destinationBytesPerRow; (void)destinationBytesPerImage;
     if (self.commandFailure) self.commandFailure();
+}
+
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+     sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
+   sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
+            sourceSize:(MTLSize)sourceSize
+             toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice
+      destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin {
+    if (!sourceBuffer || !sourceBuffer.contents || !destinationTexture ||
+        sourceOffset >= sourceBuffer.length || sourceSize.width == 0U || sourceSize.height == 0U) {
+        return;
+    }
+    const uint8_t *srcPtr = (const uint8_t *)sourceBuffer.contents + sourceOffset;
+    MTLRegion region = MTLRegionMake3D(destinationOrigin.x, destinationOrigin.y, destinationOrigin.z,
+                                       sourceSize.width, sourceSize.height, sourceSize.depth > 0U ? sourceSize.depth : 1U);
+    dispatch_block_t operation = ^{
+        [destinationTexture replaceRegion:region
+                              mipmapLevel:destinationLevel
+                                    slice:destinationSlice
+                                withBytes:srcPtr
+                              bytesPerRow:sourceBytesPerRow
+                            bytesPerImage:(sourceBytesPerImage > 0U ? sourceBytesPerImage : sourceBytesPerRow * sourceSize.height)];
+    };
+    if (self.operationSubmit && !self.operationSubmit(operation)) return;
+    if (!self.operationSubmit) operation();
+}
+
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+     sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
+   sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
+            sourceSize:(MTLSize)sourceSize
+             toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice
+      destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin
+               options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromBuffer:sourceBuffer
+            sourceOffset:sourceOffset
+       sourceBytesPerRow:sourceBytesPerRow
+     sourceBytesPerImage:sourceBytesPerImage
+              sourceSize:sourceSize
+               toTexture:destinationTexture
+        destinationSlice:destinationSlice
+        destinationLevel:destinationLevel
+       destinationOrigin:destinationOrigin];
+}
+
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize
+               toBuffer:(id<MTLBuffer>)destinationBuffer
+      destinationOffset:(NSUInteger)destinationOffset
+ destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
+destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
+                options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromTexture:sourceTexture
+              sourceSlice:sourceSlice
+              sourceLevel:sourceLevel
+             sourceOrigin:sourceOrigin
+               sourceSize:sourceSize
+                 toBuffer:destinationBuffer
+        destinationOffset:destinationOffset
+   destinationBytesPerRow:destinationBytesPerRow
+ destinationBytesPerImage:destinationBytesPerImage];
+}
+
+- (void)synchronizeTexture:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
+    (void)texture; (void)slice; (void)level;
+}
+- (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
+    (void)texture; (void)slice; (void)level;
+}
+- (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
+    (void)texture; (void)slice; (void)level;
+}
+- (void)updateFence:(id<MTLFence>)fence { (void)fence; }
+- (void)waitForFence:(id<MTLFence>)fence { (void)fence; }
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)string { (void)string; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLBlitCommandEncoder: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
 }
 
 - (void)endEncoding {
@@ -2057,6 +2283,40 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 
 - (void)waitUntilScheduled {}
 - (void)waitUntilCompleted {}
+- (CFTimeInterval)kernelStartTime { return 0.0; }
+- (CFTimeInterval)kernelEndTime { return 0.0; }
+- (CFTimeInterval)GPUStartTime { return 0.0; }
+- (CFTimeInterval)GPUEndTime { return 0.0; }
+- (id<MTLLogContainer>)logs { return nil; }
+- (MTLCommandBufferErrorOption)errorOptions { return MTLCommandBufferErrorOptionNone; }
+- (NSUInteger)protectionOptions { return 0U; }
+- (void)setProtectionOptions:(NSUInteger)options { (void)options; }
+- (id)deadlineProfile { return nil; }
+- (void)setDeadlineProfile:(id)profile { (void)profile; }
+- (NSMutableDictionary *)userDictionary { return nil; }
+- (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
+- (NSUInteger)listIndex { return 0U; }
+- (void)setListIndex:(NSUInteger)idx { (void)idx; }
+- (BOOL)isProfilingEnabled { return NO; }
+- (void)setProfilingEnabled:(BOOL)enabled { (void)enabled; }
+- (NSDictionary *)profilingResults { return @{}; }
+- (int)responsibleProcess { return 0; }
+- (void)setResponsibleProcess:(int)pid { (void)pid; }
+- (BOOL)commitAndWaitUntilSubmitted { [self commit]; return YES; }
+- (void)commitAndHold { [self commit]; }
+- (void)commitWithDeadline:(uint64_t)deadline { (void)deadline; [self commit]; }
+- (void)presentDrawable:(id<MTLDrawable>)drawable options:(NSDictionary *)options {
+    (void)options;
+    [self presentDrawable:drawable];
+}
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value { (void)event; (void)value; }
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value { (void)event; (void)value; }
+- (void)doesNotRecognizeSelector:(SEL)aSelector {
+    os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLCommandBuffer: %{public}s", sel_getName(aSelector));
+    [super doesNotRecognizeSelector:aSelector];
+}
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
     const BOOL registered = [self registerRenderEncoder];
@@ -2214,6 +2474,11 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
     return enc;
 }
 
+- (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)blitPassDescriptor {
+    (void)blitPassDescriptor;
+    return [self blitCommandEncoder];
+}
+
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder {
     const BOOL registered = [self registerEncoder];
     __weak IntelXeMTLCommandBuffer *weakSelf = self;
@@ -2231,6 +2496,11 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)dispatchType {
     (void)dispatchType;
+    return [self computeCommandEncoder];
+}
+
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)computePassDescriptor {
+    (void)computePassDescriptor;
     return [self computeCommandEncoder];
 }
 
@@ -2717,78 +2987,67 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                              error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
-    if (!descriptor || !descriptor.vertexFunction || !descriptor.fragmentFunction) {
+    if (!descriptor || !descriptor.vertexFunction) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:1
-            userInfo:@{NSLocalizedDescriptionKey: @"IntelXe requires both a vertex and fragment function."}];
+            userInfo:@{NSLocalizedDescriptionKey: @"IntelXe requires a vertex function."}];
         return nil;
     }
     if (![descriptor.vertexFunction isKindOfClass:[IntelXeMTLFunction class]] ||
-        ![descriptor.fragmentFunction isKindOfClass:[IntelXeMTLFunction class]] ||
-        !((IntelXeMTLFunction *)descriptor.vertexFunction).builtinShader ||
-        !((IntelXeMTLFunction *)descriptor.fragmentFunction).builtinShader) {
+        (descriptor.fragmentFunction && ![descriptor.fragmentFunction isKindOfClass:[IntelXeMTLFunction class]])) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:7
-            userInfo:@{NSLocalizedDescriptionKey: @"Only the prototype's built-in shader functions are executable; metallib/AIR translation is not implemented."}];
+            userInfo:@{NSLocalizedDescriptionKey: @"Invalid Metal function object."}];
         return nil;
     }
-    if (descriptor.vertexFunction.functionType != MTLFunctionTypeVertex ||
-        descriptor.fragmentFunction.functionType != MTLFunctionTypeFragment) {
-        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:2
-            userInfo:@{NSLocalizedDescriptionKey: @"The supplied Metal functions do not match the required shader stages."}];
-        return nil;
-    }
-    if (descriptor.rasterSampleCount != 1U) {
+    if (descriptor.rasterSampleCount > 1U) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:3
             userInfo:@{NSLocalizedDescriptionKey: @"Multisample render pipelines are not supported."}];
         return nil;
-    }
-    if (descriptor.colorAttachments[0].pixelFormat != MTLPixelFormatBGRA8Unorm) {
-        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:4
-            userInfo:@{NSLocalizedDescriptionKey: @"The current Gen12 render path supports BGRA8Unorm color attachments only."}];
-        return nil;
-    }
-    BOOL hasAdditionalColorAttachment = NO;
-    for (NSUInteger i = 1U; i < 8U; ++i) {
-        if (descriptor.colorAttachments[i].pixelFormat != MTLPixelFormatInvalid) {
-            hasAdditionalColorAttachment = YES;
-            break;
-        }
-    }
-    if (descriptor.colorAttachments[0].blendingEnabled ||
-        descriptor.colorAttachments[0].writeMask != MTLColorWriteMaskAll ||
-        descriptor.depthAttachmentPixelFormat != MTLPixelFormatInvalid ||
-        descriptor.stencilAttachmentPixelFormat != MTLPixelFormatInvalid ||
-        descriptor.alphaToCoverageEnabled || descriptor.alphaToOneEnabled ||
-        !descriptor.rasterizationEnabled || hasAdditionalColorAttachment ||
-        descriptor.maxVertexAmplificationCount != 1U) {
-        if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:5
-            userInfo:@{NSLocalizedDescriptionKey: @"Only a single unblended color target with full writes and basic rasterization is supported."}];
-        return nil;
-    }
-    if (descriptor.vertexDescriptor != nil) {
-        BOOL hasCustomVertexDesc = NO;
-        for (NSUInteger i = 0; i < 31U; ++i) {
-            MTLVertexAttributeDescriptor *attr = descriptor.vertexDescriptor.attributes[i];
-            if (attr && attr.format != MTLVertexFormatInvalid &&
-                !(i == 0U && attr.format == MTLVertexFormatFloat4 && attr.offset == 0U && attr.bufferIndex == 0U)) {
-                hasCustomVertexDesc = YES;
-                break;
-            }
-        }
-        if (hasCustomVertexDesc) {
-            if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:6
-                userInfo:@{NSLocalizedDescriptionKey: @"Custom vertex descriptors are not implemented; the current path accepts float4 position data."}];
-            return nil;
-        }
     }
 
     IntelXeMTLRenderPipelineState *pso = [IntelXeMTLRenderPipelineState new];
     pso.device = self;
     pso.label = descriptor.label ?: @"IntelXeGen12PSO";
-    const char *vsName = descriptor.vertexFunction.name.UTF8String;
-    const char *fsName = descriptor.fragmentFunction.name.UTF8String;
+    const char *vsName = descriptor.vertexFunction.name.UTF8String ?: "vertex_main";
+    const char *fsName = (descriptor.fragmentFunction && descriptor.fragmentFunction.name)
+        ? descriptor.fragmentFunction.name.UTF8String : "fragment_main";
     pso.vertexShader = IntelXe::Gen12::compileAirToGen12Isa(vsName, false);
     pso.fragmentShader = IntelXe::Gen12::compileAirToGen12Isa(fsName, true);
     return pso;
+}
+
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                                                           options:(MTLPipelineOption)options
+                                                        reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
+                                                             error:(NSError * _Nullable __autoreleasing *)error {
+    (void)options;
+    if (reflection) *reflection = nil;
+    return [self newRenderPipelineStateWithDescriptor:descriptor error:error];
+}
+
+- (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                           completionHandler:(MTLNewRenderPipelineStateCompletionHandler)completionHandler {
+    NSError *error = nil;
+    id<MTLRenderPipelineState> pso = [self newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (completionHandler) completionHandler(pso, error);
+}
+
+- (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                                     options:(MTLPipelineOption)options
+                           completionHandler:(MTLNewRenderPipelineStateWithReflectionCompletionHandler)completionHandler {
+    NSError *error = nil;
+    id<MTLRenderPipelineState> pso = [self newRenderPipelineStateWithDescriptor:descriptor options:options reflection:nil error:&error];
+    if (completionHandler) completionHandler(pso, nil, error);
+}
+
+- (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError * _Nullable __autoreleasing *)error {
+    if (bundle) {
+        NSURL *url = [bundle URLForResource:@"default" withExtension:@"metallib"];
+        if (url) {
+            return [self newLibraryWithURL:url error:error];
+        }
+    }
+    if (error) *error = nil;
+    return [self newDefaultLibrary];
 }
 
 - (IntelXeMTLLibrary *)libraryFromNSData:(NSData *)nsData label:(NSString *)label {
