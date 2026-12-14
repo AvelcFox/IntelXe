@@ -1,5 +1,6 @@
 #include "IntelXeAccelerator.hpp"
 #include "IntelXePCI.hpp"
+#include "IntelXeUserClient.hpp"
 #include "../Shared/IntelXeConstants.hpp"
 
 #include <IOKit/IOLib.h>
@@ -117,9 +118,16 @@ IOMemoryDescriptor *IntelXeResource::getApertureMemoryDescriptor(uint64_t *outOf
 }
 
 IOService *IntelXeAccelerator::probe(IOService *provider, SInt32 *score) {
-    // Strictly opt-in via -intelxe_accel=1 until full IOAccelEventMachine2/DisplayMachine2 are implemented
-    int accelOptIn = 0;
-    if (!PE_parse_boot_argn("-intelxe_accel", &accelOptIn, sizeof(accelOptIn)) || accelOptIn != 1) {
+    char dummy[16] {};
+    if (PE_parse_boot_argn(IntelXe::kBootArgDisable, dummy, sizeof(dummy)) ||
+        PE_parse_boot_argn(IntelXe::kBootArgReadOnly, dummy, sizeof(dummy)) ||
+        PE_parse_boot_argn(IntelXe::kBootArgNoAccel, dummy, sizeof(dummy))) {
+        XE_ACCEL_LOG("probe() disabled by safety boot-arg");
+        return nullptr;
+    }
+    int accelArg = 1;
+    if (PE_parse_boot_argn("-intelxe_accel", &accelArg, sizeof(accelArg)) && accelArg == 0) {
+        XE_ACCEL_LOG("probe() disabled by -intelxe_accel=0");
         return nullptr;
     }
 
@@ -155,7 +163,7 @@ bool IntelXeAccelerator::start(IOService *provider) {
         fPciDevice = nullptr;
         return false;
     }
-    setProperty("IntelXeAccel-Stage", "I.6-MetalReady");
+    setProperty("IntelXeAccel-Stage", "FullDriver-Gen12");
     setProperty("MetalPluginName", "IntelXeMTLDriver");
     setProperty("MetalPluginClassName", "IntelXeMTLDevice");
     registerService();
@@ -178,16 +186,64 @@ void IntelXeAccelerator::stop(IOService *provider) {
     fPciDevice = nullptr;
 }
 
+IOReturn IntelXeAccelerator::newUserClient(task_t owningTask, void *securityID,
+                                           UInt32 type, IOUserClient **handler) {
+    if (type == IntelXe::kIntelXeAccelBridgeUserClientType) {
+        if (!handler) {
+            return kIOReturnBadArgument;
+        }
+        auto *uc = OSTypeAlloc(IntelXeUserClient);
+        if (!uc) {
+            return kIOReturnNoMemory;
+        }
+        if (!uc->initWithTask(owningTask, securityID, type, nullptr) || !uc->attach(this)) {
+            uc->release();
+            return kIOReturnError;
+        }
+        if (!uc->start(this)) {
+            uc->detach(this);
+            uc->release();
+            return kIOReturnError;
+        }
+        *handler = uc;
+        return kIOReturnSuccess;
+    }
+    return IOGraphicsAccelerator2::newUserClient(owningTask, securityID, type, handler);
+}
+
 uint64_t IntelXeAccelerator::tmpTotalVRAM() {
-    return 256ULL * 1024ULL * 1024ULL;
+    return IntelXe::kDefaultGraphicsBudgetBytes;
 }
 
 uint64_t IntelXeAccelerator::totalTextureMemory() {
-    return 512ULL * 1024ULL * 1024ULL;
+    return IntelXe::kDefaultGraphicsBudgetBytes;
 }
 
 bool IntelXeAccelerator::isIdle() {
-    return true;
+    auto *pci = IntelXePCI::sharedInstance();
+    if (!pci || !pci->commandSubmit().isInitialized()) {
+        return true;
+    }
+    return !pci->commandSubmit().isGpuBusy();
+}
+
+IOReturn IntelXeAccelerator::submitSwapCopy(IOAccelEvent *, IOAccelResource2 *, IOAccelResource2 *) {
+    // IOAccelResource2 private backing descriptor offsets are not exposed in the
+    // extracted Sequoia headers; avoid guessing undocumented ABI fields.
+    return kIOReturnUnsupported;
+}
+
+void IntelXeAccelerator::systemWillSleep() {
+    XE_ACCEL_LOG("systemWillSleep()");
+    IOGraphicsAccelerator2::systemWillSleep();
+}
+
+void IntelXeAccelerator::systemDidWake() {
+    XE_ACCEL_LOG("systemDidWake()");
+    IOGraphicsAccelerator2::systemDidWake();
+    if (auto *pci = IntelXePCI::sharedInstance()) {
+        (void)pci->wakeDisplayIfNeeded();
+    }
 }
 
 IOMemoryDescriptor *IntelXeAccelerator::getStampMemory(unsigned int *outOffset) {
@@ -265,8 +321,8 @@ bool IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("configureDevice(%p)", device);
     if (!fGpuVaAllocator) {
         fGpuVaAllocator = IORangeAllocator::withRange(
-            0x10000000ULL, 0x70000000ULL, 4096ULL, IORangeAllocator::kLocking);
-        XE_ACCEL_LOG("GPU VA IORangeAllocator=%p [0x10000000..0x80000000]", fGpuVaAllocator);
+            0x10000000ULL, 0xE0000000ULL, 4096ULL, IORangeAllocator::kLocking);
+        XE_ACCEL_LOG("GPU VA IORangeAllocator=%p [0x10000000..0xF0000000]", fGpuVaAllocator);
     }
     if (!fGpuVaAllocator) {
         XE_ACCEL_LOG("configureDevice() failed: GPU VA allocator allocation failed");

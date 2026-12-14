@@ -76,10 +76,15 @@ public:
     IOService *probe(IOService *provider, SInt32 *score) override;
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
+    IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type,
+                           IOUserClient **handler) override;
 
     uint64_t tmpTotalVRAM() override;
     uint64_t totalTextureMemory() override;
     bool isIdle() override;
+    IOReturn submitSwapCopy(IOAccelEvent *ev, IOAccelResource2 *dst, IOAccelResource2 *src) override;
+    void systemWillSleep() override;
+    void systemDidWake() override;
 
     // Required pure-virtual overrides from IOGraphicsAccelerator2
     IOMemoryDescriptor *getStampMemory(unsigned int *outOffset) override;
