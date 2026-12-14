@@ -277,6 +277,52 @@ static void testBcsBatchValidation() {
 
     const uint32_t truncatedBcs[] = {kBcsXyFastCopyBlt, 7680U, 0U};
     assert(!validateBcsBatchCommands(truncatedBcs, 3U));
+
+    Gen12BatchBuilder bcsBuilder;
+    bcsBuilder.emitFastColorFill(0x08000000ULL, 7680U, 0U, 0U, 1920U, 1080U, 0xFF112233U);
+    bcsBuilder.emitFastCopyBlit(0x10000000ULL, 7680U, 0U, 0U, 0x08000000ULL, 7680U, 0U, 0U, 640U, 480U);
+    bcsBuilder.emitBcsFlushDw();
+    assert(validateBcsBatchCommands(bcsBuilder.data(),
+                                    static_cast<uint32_t>(bcsBuilder.dwordCount())));
+}
+
+static void testExtendedGen123dAndGpgpuBuilders() {
+    Gen12BatchBuilder draw3d;
+    draw3d.emitPipelineSelect3D();
+    draw3d.emitStateBaseAddressSized(0x0100C000ULL, 16U, 0x01000000ULL,
+                                     0x01004000ULL, 16U, 0x01008000ULL, 16U);
+    draw3d.emitUrbDefaultPartitioning();
+    draw3d.emitStatePointers(kSfClipViewportOffset, kBlendStateOffset, kBindingTableOffset);
+    draw3d.emitSamplerStatePointers(kSamplerTableOffset, kSamplerTableOffset, true);
+    draw3d.emitVsBindingTablePointer(kBindingTableOffset);
+    draw3d.emitDepthBuffer2D(0x14000000ULL, 1920U, 1080U, 7680U);
+    draw3d.emitDepthStencilState(true, true, 1U);
+    draw3d.emitRasterState(3U, false, false);
+    draw3d.emitBlendState(kBlendStateOffset, true);
+    const VertexBufferDesc vbs[2] = {
+        {0U, 0x10000000ULL, 16U, 4096U},
+        {1U, 0x10010000ULL, 8U, 2048U},
+    };
+    const VertexElementDesc ves[2] = {
+        {0U, 0U, 0x000U, 4U},
+        {1U, 0U, 0x085U, 2U},
+    };
+    draw3d.emitVertexBufferList(vbs, 2U);
+    draw3d.emitVertexElementList(ves, 2U);
+    draw3d.emitIndexBuffer(0x10020000ULL, 4096U, true);
+    draw3d.emitShaderStagesEx(0U, 0x200U, 2U, 2U, true, true);
+    draw3d.emitDrawIndexedPrimitive(36U, 2U, 0U, 0, 4U);
+    draw3d.emitPipeControlFlush();
+    assert(validateRcsBatchCommands(draw3d.data(),
+                                    static_cast<uint32_t>(draw3d.dwordCount())));
+
+    Gen12BatchBuilder compute;
+    compute.emitStateBaseAddressSized(0x0100C000ULL, 16U, 0x01000000ULL,
+                                      0x01004000ULL, 16U, 0x01008000ULL, 16U);
+    compute.emitGpgpuDispatch(kInterfaceDescOffset, 0U, 64U, 16U, 16U, 1U, 8U);
+    compute.emitPipeControlFlush();
+    assert(validateRcsBatchCommands(compute.data(),
+                                    static_cast<uint32_t>(compute.dwordCount())));
 }
 
 static void testTextureSampling() {
@@ -319,6 +365,7 @@ int main() {
     testRcsBatchTerminalMarkerHandling();
     testRcsCommandWhitelist();
     testBcsBatchValidation();
+    testExtendedGen123dAndGpgpuBuilders();
     testTextureSampling();
     std::puts("[PASS] Gen12 command encoding, RCS validation, and texture sampling tests");
     return 0;

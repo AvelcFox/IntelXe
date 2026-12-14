@@ -10,10 +10,13 @@
 
 #include "IntelXeGen12Pipeline.hpp"
 #include "IntelXeGen12Isa.hpp"
+#include "IntelXeMslFrontend.hpp"
 #include "IntelXeShaderCompiler.hpp"
+#include "Shared/IntelXeConstants.hpp"
+#include "Shared/IntelXeTypes.hpp"
 #include "Shared/IntelXeTextureSampling.hpp"
 
-// Direct bridge to live IntelXeUserClient on IntelXePCI (BCS0/RCS0 Execlists)
+// Direct bridge to live IntelXeUserClient on IntelXePCI or IntelXeAccelerator (BCS0/RCS0/GPGPU)
 namespace {
 struct XeBlitRectWire {
     uint16_t x1;
@@ -22,13 +25,25 @@ struct XeBlitRectWire {
     uint16_t y2;
     uint32_t color;
 };
-constexpr uint32_t kXeSelectorSubmitBlitBatch  = 0;
-constexpr uint32_t kXeSelectorGetInfo          = 1;
-constexpr uint32_t kXeSelectorSubmitRcsBatch   = 4;
-constexpr uint32_t kXeSelectorUploadRcsState   = 5;
-constexpr uint32_t kXeSelectorGetRcsHeapInfo   = 6;
-constexpr uint32_t kXeSelectorMapUserSurface   = 7;
-constexpr uint32_t kXeSelectorUnmapUserSurface = 8;
+struct XePendingTransaction {
+    std::vector<uint8_t> surfaceState;
+    std::vector<uint8_t> dynamicState;
+    std::vector<uint8_t> instructionData;
+    std::vector<uint8_t> generalState;
+    std::vector<uint32_t> commands;
+    bool patchSba = true;
+    bool isGpgpu = false;
+};
+constexpr uint32_t kXeSelectorSubmitBlitBatch             = 0;
+constexpr uint32_t kXeSelectorGetInfo                     = 1;
+constexpr uint32_t kXeSelectorSubmitRcsBatch              = 4;
+constexpr uint32_t kXeSelectorUploadRcsState              = 5;
+constexpr uint32_t kXeSelectorGetRcsHeapInfo              = 6;
+constexpr uint32_t kXeSelectorMapUserSurface              = 7;
+constexpr uint32_t kXeSelectorUnmapUserSurface            = 8;
+constexpr uint32_t kXeSelectorSubmitRcsCommandTransaction = 9;
+constexpr uint32_t kXeSelectorSubmitBcsCommandBatch       = 10;
+constexpr uint32_t kXeSelectorMapUserSurfaceWithPolicy    = 11;
 } // namespace
 
 @protocol IntelXePpgttDeviceBridge <NSObject>
@@ -747,6 +762,65 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @end
 
 // ============================================================================
+// ============================================================================
+// Sync Primitives: MTLEvent / MTLSharedEvent / MTLFence
+// ============================================================================
+
+@interface IntelXeMTLEvent : NSObject <MTLEvent>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic, assign) uint64_t signaledValue;
+@end
+
+@implementation IntelXeMTLEvent
+@end
+
+@interface IntelXeMTLSharedEventHandle : MTLSharedEventHandle
+@property (nonatomic, strong) IntelXeMTLEvent *backingEvent;
+@end
+
+@implementation IntelXeMTLSharedEventHandle
+@end
+
+@interface IntelXeMTLSharedEvent : NSObject <MTLSharedEvent> {
+    uint64_t _signaledValue;
+}
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation IntelXeMTLSharedEvent
+- (uint64_t)signaledValue {
+    return __atomic_load_n(&_signaledValue, __ATOMIC_ACQUIRE);
+}
+- (void)setSignaledValue:(uint64_t)signaledValue {
+    __atomic_store_n(&_signaledValue, signaledValue, __ATOMIC_RELEASE);
+}
+- (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value block:(MTLSharedEventNotificationBlock)block {
+    if (!block) return;
+    dispatch_queue_t q = listener.dispatchQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_async(q, ^{
+        block(self, value);
+    });
+}
+- (MTLSharedEventHandle *)newSharedEventHandle {
+    return (MTLSharedEventHandle *)[IntelXeMTLSharedEventHandle new];
+}
+- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)milliseconds {
+    (void)milliseconds;
+    return [self signaledValue] >= value;
+}
+@end
+
+@interface IntelXeMTLFence : NSObject <MTLFence>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation IntelXeMTLFence
+@end
+
+// ============================================================================
 // Pipeline / Sampler / DepthStencil States
 // ============================================================================
 
@@ -755,6 +829,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, assign) IntelXe::Gen12::CompiledGen12Shader vertexShader;
 @property (nonatomic, assign) IntelXe::Gen12::CompiledGen12Shader fragmentShader;
+@property (nonatomic, assign) BOOL alphaBlendEnabled;
+@property (nonatomic, assign) BOOL customIsaCompiled;
+@property (nonatomic, assign) BOOL psUsesSampler;
 @end
 
 @implementation IntelXeMTLRenderPipelineState
@@ -790,6 +867,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @interface IntelXeMTLDepthStencilState : NSObject <MTLDepthStencilState>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, assign) MTLCompareFunction depthCompareFunction;
+@property (nonatomic, assign) BOOL depthWriteEnabled;
 @end
 @implementation IntelXeMTLDepthStencilState
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
@@ -808,6 +887,8 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, assign) MTLFunctionType functionType;
 @property (nonatomic, assign) BOOL builtinShader;
+@property (nonatomic, copy) NSString *mslSource;
+@property (nonatomic, strong) NSData *rawAirData;
 @end
 
 @implementation IntelXeMTLFunction
@@ -835,6 +916,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) NSArray<NSString *> *parsedFunctionNames;
 @property (nonatomic, assign) BOOL supportsBuiltinShaders;
+@property (nonatomic, copy) NSString *mslSource;
+@property (nonatomic, strong) NSData *rawAirData;
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *functionStageMap;
 @end
 
 @implementation IntelXeMTLLibrary
@@ -854,7 +938,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     fn.device = _device;
     fn.name = functionName;
     fn.builtinShader = self.supportsBuiltinShaders;
-    if ([fn.name containsString:@"vert"] || [fn.name containsString:@"vs"] || [fn.name hasPrefix:@"v_"]) {
+    fn.mslSource = self.mslSource;
+    fn.rawAirData = self.rawAirData;
+    NSNumber *mappedStage = self.functionStageMap[functionName];
+    if (mappedStage != nil) {
+        fn.functionType = (MTLFunctionType)mappedStage.unsignedIntegerValue;
+    } else if ([fn.name containsString:@"vert"] || [fn.name containsString:@"vs"] || [fn.name hasPrefix:@"v_"]) {
         fn.functionType = MTLFunctionTypeVertex;
     } else if ([fn.name containsString:@"frag"] || [fn.name containsString:@"fs"] || [fn.name containsString:@"ps"] || [fn.name hasPrefix:@"f_"]) {
         fn.functionType = MTLFunctionTypeFragment;
@@ -912,34 +1001,67 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 @interface IntelXeMTLComputePipelineState : NSObject <MTLComputePipelineState>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, assign) IntelXe::Gen12::CompiledGen12Shader computeShader;
 @end
 
 @implementation IntelXeMTLComputePipelineState
-- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; }
-- (NSUInteger)threadExecutionWidth { return 16; }
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 256; }
+- (NSUInteger)threadExecutionWidth { return 8; }
 - (NSUInteger)staticThreadgroupMemoryLength { return 0; }
 - (BOOL)supportIndirectCommandBuffers { return NO; }
 @end
 
 @interface IntelXeMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder> {
     BOOL _didEndEncoding;
+    __strong IntelXeMTLComputePipelineState *_pipeline;
+    __strong IntelXeMTLBuffer *_buffers[16];
+    NSUInteger _bufferOffsets[16];
+    __strong IntelXeMTLTexture *_textures[16];
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) void (^transactionSubmit)(const XePendingTransaction &);
+@property (nonatomic, copy) void (^resourceRetain)(id<MTLResource>);
 @property (nonatomic, copy) void (^commandFailure)(void);
 @property (nonatomic, copy) void (^encoderEnded)(void);
 @end
 
 @implementation IntelXeMTLComputeCommandEncoder
-- (void)setComputePipelineState:(id<MTLComputePipelineState>)state { (void)state; }
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)state {
+    if ([state isKindOfClass:[IntelXeMTLComputePipelineState class]]) {
+        _pipeline = (IntelXeMTLComputePipelineState *)state;
+    } else {
+        _pipeline = nil;
+        if (self.commandFailure) self.commandFailure();
+    }
+}
 - (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    (void)buffer; (void)offset; (void)index;
+    if (index >= 16U) return;
+    if ([buffer isKindOfClass:[IntelXeMTLBuffer class]]) {
+        _buffers[index] = (IntelXeMTLBuffer *)buffer;
+        _bufferOffsets[index] = offset;
+        if (self.resourceRetain) self.resourceRetain(buffer);
+    } else {
+        _buffers[index] = nil;
+        _bufferOffsets[index] = 0U;
+    }
 }
 - (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    (void)bytes; (void)length; (void)index;
+    if (index >= 16U || !bytes || length == 0U || length > (4U * 1024U * 1024U)) return;
+    IntelXeMTLBuffer *tmp = [[IntelXeMTLBuffer alloc] initWithDevice:_device
+                                                               bytes:bytes
+                                                              length:length
+                                                             options:MTLResourceStorageModeShared];
+    [self setBuffer:tmp offset:0U atIndex:index];
 }
 - (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
-    (void)texture; (void)index;
+    if (index >= 16U) return;
+    if ([texture isKindOfClass:[IntelXeMTLTexture class]]) {
+        _textures[index] = (IntelXeMTLTexture *)texture;
+        if (self.resourceRetain) self.resourceRetain(texture);
+    } else {
+        _textures[index] = nil;
+    }
 }
 - (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
     (void)sampler; (void)index;
@@ -948,19 +1070,87 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     (void)length; (void)index;
 }
 - (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
-    (void)threadgroupsPerGrid; (void)threadsPerThreadgroup;
+    if (!_pipeline || _pipeline.computeShader.euInstructions.empty() || !self.transactionSubmit) {
+        return;
+    }
+    const uint32_t gx = static_cast<uint32_t>(threadgroupsPerGrid.width > 0 ? threadgroupsPerGrid.width : 1);
+    const uint32_t gy = static_cast<uint32_t>(threadgroupsPerGrid.height > 0 ? threadgroupsPerGrid.height : 1);
+    const uint32_t gz = static_cast<uint32_t>(threadgroupsPerGrid.depth > 0 ? threadgroupsPerGrid.depth : 1);
+    const uint32_t tpg = static_cast<uint32_t>(
+        (threadsPerThreadgroup.width > 0 ? threadsPerThreadgroup.width : 1) *
+        (threadsPerThreadgroup.height > 0 ? threadsPerThreadgroup.height : 1) *
+        (threadsPerThreadgroup.depth > 0 ? threadsPerThreadgroup.depth : 1));
+
+    XePendingTransaction tx {};
+    tx.isGpgpu = true;
+    tx.patchSba = true;
+
+    // 1) Surface State: Binding Table (16 entries @ +0x0000) + 16x 64-byte RENDER_SURFACE_STATE (@ +0x0040)
+    tx.surfaceState.assign(0x0440U, 0U);
+    uint32_t btCount = 0U;
+    for (uint32_t i = 0; i < 16U; ++i) {
+        const uint32_t surfOff = 0x0040U + i * 64U;
+        std::memcpy(tx.surfaceState.data() + i * 4U, &surfOff, sizeof(uint32_t));
+        if (_buffers[i]) {
+            const uint64_t va = [_buffers[i] gpuAddress];
+            if (va != 0ULL && _bufferOffsets[i] < _buffers[i].length) {
+                const uint32_t rem = static_cast<uint32_t>(_buffers[i].length - _bufferOffsets[i]);
+                auto st = IntelXe::Gen12::buildBufferSurfaceState(va + _bufferOffsets[i], rem);
+                std::memcpy(tx.surfaceState.data() + surfOff, st.dw, sizeof(st.dw));
+                btCount = i + 1U;
+            }
+        }
+    }
+
+    // 2) Dynamic State: INTERFACE_DESCRIPTOR_DATA at kInterfaceDescOffset (+0x0400)
+    tx.dynamicState.assign(0x0480U, 0U);
+    auto idDesc = IntelXe::Gen12::buildInterfaceDescriptorData(
+        0ULL, 0U, 0U, btCount > 0U ? btCount : 1U, (tpg + 7U) / 8U);
+    std::memcpy(tx.dynamicState.data() + IntelXe::Gen12::kInterfaceDescOffset,
+                idDesc.dw, sizeof(idDesc.dw));
+
+    // 3) Instruction Data: compiled Gen12 EU compute ISA
+    const auto &isa = _pipeline.computeShader.euInstructions;
+    tx.instructionData.resize(isa.size() * sizeof(uint32_t));
+    std::memcpy(tx.instructionData.data(), isa.data(), tx.instructionData.size());
+
+    // 4) Commands: STATE_BASE_ADDRESS (patched by kernel Arena) + GPGPU_WALKER + PIPE_CONTROL
+    IntelXe::Gen12::Gen12BatchBuilder bb;
+    bb.emitStateBaseAddressSized(0x01000000ULL, 16U, 0x01000000ULL,
+                                 0x01000000ULL, 16U, 0x01000000ULL, 16U);
+    bb.emitGpgpuDispatch(IntelXe::Gen12::kInterfaceDescOffset, 0U, 0U, gx, gy, gz,
+                         _pipeline.computeShader.dispatchWidth);
+    bb.emitPipeControlFlush(0ULL, 0U);
+    tx.commands.assign(bb.data(), bb.data() + bb.dwordCount());
+
+    self.transactionSubmit(tx);
 }
 - (void)dispatchThreads:(MTLSize)threadsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
-    (void)threadsPerGrid; (void)threadsPerThreadgroup;
+    const NSUInteger tw = threadsPerThreadgroup.width > 0 ? threadsPerThreadgroup.width : 1;
+    const NSUInteger th = threadsPerThreadgroup.height > 0 ? threadsPerThreadgroup.height : 1;
+    const NSUInteger td = threadsPerThreadgroup.depth > 0 ? threadsPerThreadgroup.depth : 1;
+    MTLSize groups = MTLSizeMake(
+        (threadsPerGrid.width + tw - 1U) / tw,
+        (threadsPerGrid.height + th - 1U) / th,
+        (threadsPerGrid.depth + td - 1U) / td);
+    [self dispatchThreadgroups:groups threadsPerThreadgroup:threadsPerThreadgroup];
 }
 - (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
 - (MTLDispatchType)dispatchType { return MTLDispatchTypeSerial; }
-- (void)setBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)offset; (void)index; }
+- (void)setBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (index < 16U && _buffers[index]) _bufferOffsets[index] = offset;
+}
 - (void)setBuffers:(const id<MTLBuffer> _Nullable __unsafe_unretained *)buffers offsets:(const NSUInteger *)offsets withRange:(NSRange)range {
-    (void)buffers; (void)offsets; (void)range;
+    if (!buffers || !offsets) return;
+    for (NSUInteger i = 0; i < range.length; ++i) {
+        [self setBuffer:buffers[i] offset:offsets[i] atIndex:range.location + i];
+    }
 }
 - (void)setTextures:(const id<MTLTexture> _Nullable __unsafe_unretained *)textures withRange:(NSRange)range {
-    (void)textures; (void)range;
+    if (!textures) return;
+    for (NSUInteger i = 0; i < range.length; ++i) {
+        [self setTexture:textures[i] atIndex:range.location + i];
+    }
 }
 - (void)setSamplerStates:(const id<MTLSamplerState> _Nullable __unsafe_unretained *)samplers withRange:(NSRange)range {
     (void)samplers; (void)range;
@@ -1145,13 +1335,21 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
     if (!fullTarget) [self markUnsupported];
 }
 - (void)setCullMode:(MTLCullMode)cullMode {
-    if (cullMode != MTLCullModeNone) [self markUnsupported];
+    uint32_t gen12Cull = 1U; // NONE
+    if (cullMode == MTLCullModeFront) gen12Cull = 2U;
+    else if (cullMode == MTLCullModeBack) gen12Cull = 3U;
+    _batch.emitRasterState(gen12Cull, false, false);
 }
 - (void)setFrontFacingWinding:(MTLWinding)frontFacingWinding {
-    if (frontFacingWinding != MTLWindingCounterClockwise) [self markUnsupported];
+    _batch.emitRasterState(1U, frontFacingWinding == MTLWindingClockwise, false);
 }
 - (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState {
-    if (depthStencilState) [self markUnsupported];
+    if ([depthStencilState isKindOfClass:[IntelXeMTLDepthStencilState class]]) {
+        IntelXeMTLDepthStencilState *ds = (IntelXeMTLDepthStencilState *)depthStencilState;
+        const bool testEnable = (ds.depthCompareFunction != MTLCompareFunctionAlways);
+        _batch.emitDepthStencilState(testEnable, ds.depthWriteEnabled,
+                                     static_cast<uint32_t>(ds.depthCompareFunction));
+    }
 }
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     if (!buffer && index == 0U) {
@@ -1555,12 +1753,58 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                    indexCount:(NSUInteger)indexCount
                     indexType:(MTLIndexType)indexType
                   indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+                instanceCount:(NSUInteger)instanceCount
+                   baseVertex:(NSInteger)baseVertex
+                 baseInstance:(NSUInteger)baseInstance {
+    (void)baseInstance;
+    if (!_pipeline || indexCount == 0U || instanceCount == 0U ||
+        ![indexBuffer isKindOfClass:[IntelXeMTLBuffer class]] ||
+        indexBufferOffset >= indexBuffer.length) {
+        [self markUnsupported];
+        return;
+    }
+    IntelXeMTLBuffer *ib = (IntelXeMTLBuffer *)indexBuffer;
+    const uint64_t ibVa = [ib gpuAddress];
+    if (ibVa == 0ULL || ibVa > (UINT64_MAX - indexBufferOffset)) {
+        [self markUnsupported];
+        return;
+    }
+    if (_resourceRetain) _resourceRetain(ib);
+
+    uint32_t gen12Topo = 4U; // 3DPRIM_TRILIST
+    if (primitiveType == MTLPrimitiveTypePoint) gen12Topo = 1U;
+    else if (primitiveType == MTLPrimitiveTypeLine) gen12Topo = 2U;
+    else if (primitiveType == MTLPrimitiveTypeLineStrip) gen12Topo = 3U;
+    else if (primitiveType == MTLPrimitiveTypeTriangleStrip) gen12Topo = 5U;
+
+    if (_vertexBuffer) {
+        IntelXeMTLBuffer *vb = (IntelXeMTLBuffer *)_vertexBuffer;
+        const uint64_t vbVa = [vb gpuAddress];
+        if (vbVa != 0ULL && _vertexBufferOffset < vb.length) {
+            _batch.emitVertexBuffers(vbVa + _vertexBufferOffset, 16U,
+                                     static_cast<uint32_t>(vb.length - _vertexBufferOffset));
+            _batch.emitVertexElementsFloat4();
+        }
+    }
+
+    const bool isU32 = (indexType == MTLIndexTypeUInt32);
+    _batch.emitIndexBuffer(ibVa + indexBufferOffset,
+                           static_cast<uint32_t>(ib.length - indexBufferOffset), isU32);
+    if (_gpuDrawRecorded) _gpuDrawRecorded();
+    _batch.emitDrawIndexedPrimitive(static_cast<uint32_t>(indexCount),
+                                    static_cast<uint32_t>(instanceCount),
+                                    0U, static_cast<int32_t>(baseVertex), gen12Topo);
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset {
-    (void)primitiveType; (void)indexCount; (void)indexType;
-    (void)indexBuffer; (void)indexBufferOffset;
-    // Indexed draws require an index-buffer binding and VF index state. Never
-    // reinterpret indexCount as a non-indexed vertexCount.
-    [self markUnsupported];
+    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
+                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset
+                  instanceCount:1U baseVertex:0 baseInstance:0U];
 }
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
@@ -1569,22 +1813,9 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                   indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset
                 instanceCount:(NSUInteger)instanceCount {
-    (void)instanceCount;
     [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
-                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset];
-}
-
-- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
-                   indexCount:(NSUInteger)indexCount
-                    indexType:(MTLIndexType)indexType
-                  indexBuffer:(id<MTLBuffer>)indexBuffer
-            indexBufferOffset:(NSUInteger)indexBufferOffset
-                instanceCount:(NSUInteger)instanceCount
-                   baseVertex:(NSInteger)baseVertex
-                 baseInstance:(NSUInteger)baseInstance {
-    (void)instanceCount; (void)baseVertex; (void)baseInstance;
-    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
-                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset];
+                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset
+                  instanceCount:instanceCount baseVertex:0 baseInstance:0U];
 }
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
@@ -2024,16 +2255,21 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     uint64_t _hwSubmittedBatches;
     uint64_t _rcsStateHeapVa;
     uint32_t _rcsStateHeapSize;
+    uint64_t _arenaBaseVa;
     uint64_t _frontFbVa;
     uint64_t _backFbVa;
     BOOL _rcsStateUploaded;
 }
 - (BOOL)submitHardwareBlitRects:(const XeBlitRectWire *)rects count:(uint32_t)count;
+- (BOOL)submitHardwareBcsBatch:(const uint32_t *)dwords count:(uint32_t)count;
 - (BOOL)submitHardwareRcsBatch:(const uint32_t *)dwords count:(uint32_t)count;
+- (BOOL)submitHardwareRcsTransaction:(const XePendingTransaction &)tx
+                           outResult:(IntelXe::XeTransactionResultWire *)outResult;
 - (BOOL)uploadRcsStateAtOffset:(uint32_t)offset data:(const void *)data size:(uint32_t)size;
 - (void)ensureRcs3DStateHeapInitialized;
 - (uint64_t)rcsStateHeapPpgttVa;
 - (uint32_t)rcsStateHeapSize;
+- (uint64_t)arenaBasePpgttVa;
 - (BOOL)rcsStateHeapUploaded;
 - (uint64_t)hardwareCompletedSubmits;
 - (uint64_t)hardwareCompletedRcsSubmits;
@@ -2055,7 +2291,11 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     __strong NSError *_error;
     __strong id<MTLDrawable> _pendingDrawable;
     std::vector<XeBlitRectWire> _pendingHwBlits;
+    std::vector<std::vector<uint32_t>> _pendingBcsBatches;
     std::vector<uint32_t> _pendingRcsBatch;
+    std::vector<XePendingTransaction> _pendingTransactions;
+    CFTimeInterval _gpuStartTime;
+    CFTimeInterval _gpuEndTime;
     BOOL _commandEncodingFailed;
     BOOL _hasCpuFallback;
     BOOL _hasGpuRenderDraw;
@@ -2066,7 +2306,9 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue device:(id<MTLDevice>)device;
 - (void)appendHardwareBlitRect:(XeBlitRectWire)rect;
+- (void)appendBcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
 - (void)appendRcsBatchDwords:(const uint32_t *)dwords count:(size_t)count;
+- (void)appendRcsTransaction:(const XePendingTransaction &)tx;
 - (void)appendPostSubmitOperation:(dispatch_block_t)operation;
 - (void)markGpuRenderDraw;
 - (BOOL)registerEncoder;
@@ -2280,12 +2522,41 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
             errorCode = 3;
             errorText = @"BCS0 command submission did not complete successfully.";
         }
+        if (submitOk) {
+            for (const auto &bcsBatch : _pendingBcsBatches) {
+                if (!bcsBatch.empty() &&
+                    ![xeDev submitHardwareBcsBatch:bcsBatch.data()
+                                             count:(uint32_t)bcsBatch.size()]) {
+                    submitOk = NO;
+                    errorCode = 3;
+                    errorText = @"BCS0 command batch submission did not complete successfully.";
+                    break;
+                }
+            }
+        }
         if (submitOk && !_pendingRcsBatch.empty() &&
             ![xeDev submitHardwareRcsBatch:_pendingRcsBatch.data()
                                      count:(uint32_t)_pendingRcsBatch.size()]) {
             submitOk = NO;
             errorCode = 4;
             errorText = @"RCS0 command submission did not complete successfully.";
+        }
+        if (submitOk) {
+            for (const auto &tx : _pendingTransactions) {
+                IntelXe::XeTransactionResultWire txRes {};
+                if (![xeDev submitHardwareRcsTransaction:tx outResult:&txRes]) {
+                    submitOk = NO;
+                    errorCode = 4;
+                    errorText = @"RCS0/GPGPU Arena transaction submission failed.";
+                    break;
+                }
+                if (txRes.gpuStartNs != 0ULL) {
+                    const CFTimeInterval s = static_cast<double>(txRes.gpuStartNs) * 1e-9;
+                    const CFTimeInterval e = static_cast<double>(txRes.gpuEndNs) * 1e-9;
+                    if (_gpuStartTime == 0.0 || s < _gpuStartTime) _gpuStartTime = s;
+                    if (e > _gpuEndTime) _gpuEndTime = e;
+                }
+            }
         }
     }
 
@@ -2322,17 +2593,28 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     // be released only after the hardware submit attempt has returned.
     [_retainedResources removeAllObjects];
     _pendingHwBlits.clear();
+    _pendingBcsBatches.clear();
     _pendingRcsBatch.clear();
+    _pendingTransactions.clear();
     _pendingDrawable = nil;
     [_postSubmitOperations removeAllObjects];
 }
 
+- (void)appendBcsBatchDwords:(const uint32_t *)dwords count:(size_t)count {
+    if (!dwords || count == 0U) return;
+    _pendingBcsBatches.emplace_back(dwords, dwords + count);
+}
+
+- (void)appendRcsTransaction:(const XePendingTransaction &)tx {
+    _pendingTransactions.push_back(tx);
+}
+
 - (void)waitUntilScheduled {}
 - (void)waitUntilCompleted {}
-- (CFTimeInterval)kernelStartTime { return 0.0; }
-- (CFTimeInterval)kernelEndTime { return 0.0; }
-- (CFTimeInterval)GPUStartTime { return 0.0; }
-- (CFTimeInterval)GPUEndTime { return 0.0; }
+- (CFTimeInterval)kernelStartTime { return _gpuStartTime; }
+- (CFTimeInterval)kernelEndTime { return _gpuEndTime; }
+- (CFTimeInterval)GPUStartTime { return _gpuStartTime; }
+- (CFTimeInterval)GPUEndTime { return _gpuEndTime; }
 - (id<MTLLogContainer>)logs { return nil; }
 - (MTLCommandBufferErrorOption)errorOptions { return MTLCommandBufferErrorOptionNone; }
 - (NSUInteger)protectionOptions { return 0U; }
@@ -2362,8 +2644,22 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 }
 - (void)pushDebugGroup:(NSString *)string { (void)string; }
 - (void)popDebugGroup {}
-- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value { (void)event; (void)value; }
-- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value { (void)event; (void)value; }
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    if ([event isKindOfClass:[IntelXeMTLSharedEvent class]]) {
+        IntelXeMTLSharedEvent *se = (IntelXeMTLSharedEvent *)event;
+        [self appendPostSubmitOperation:^{
+            se.signaledValue = value;
+        }];
+    } else if ([event isKindOfClass:[IntelXeMTLEvent class]]) {
+        IntelXeMTLEvent *ev = (IntelXeMTLEvent *)event;
+        [self appendPostSubmitOperation:^{
+            ev.signaledValue = value;
+        }];
+    }
+}
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    (void)event; (void)value;
+}
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
     os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLCommandBuffer: %{public}s", sel_getName(aSelector));
     [super doesNotRecognizeSelector:aSelector];
@@ -2535,6 +2831,15 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
     __weak IntelXeMTLCommandBuffer *weakSelf = self;
     IntelXeMTLComputeCommandEncoder *enc = [IntelXeMTLComputeCommandEncoder new];
     enc.device = _device;
+    enc.transactionSubmit = ^(const XePendingTransaction &tx) {
+        [weakSelf appendRcsTransaction:tx];
+    };
+    enc.resourceRetain = ^(id<MTLResource> resource) {
+        IntelXeMTLCommandBuffer *strongSelf = weakSelf;
+        if (resource && strongSelf) {
+            [strongSelf->_retainedResources addObject:resource];
+        }
+    };
     enc.encoderEnded = ^{
         if (registered) [weakSelf endEncoder];
     };
@@ -2670,6 +2975,7 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
         _hwSubmittedBatches = 0;
         _rcsStateHeapVa = 0;
         _rcsStateHeapSize = 0;
+        _arenaBaseVa = 0;
         _frontFbVa = 0;
         _backFbVa = 0;
         _rcsStateUploaded = NO;
@@ -2681,10 +2987,19 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
                 _xeUserClient = IO_OBJECT_NULL;
             }
         }
+        // Fallback: open the IntelXeUserClient bridge directly through IntelXeAccelerator::newUserClient
+        if (_xeUserClient == IO_OBJECT_NULL && acceleratorPort != IO_OBJECT_NULL) {
+            kern_return_t kr = IOServiceOpen(
+                acceleratorPort, mach_task_self(),
+                IntelXe::kIntelXeAccelBridgeUserClientType, &_xeUserClient);
+            if (kr != KERN_SUCCESS) {
+                _xeUserClient = IO_OBJECT_NULL;
+            }
+        }
         [self ensureRcs3DStateHeapInitialized];
-        os_log(OS_LOG_DEFAULT, "[IntelXeMTL] IntelXeMTLDevice initialized (port=0x%x, regID=0x%llx, hwUC=0x%x, heapVa=0x%llx, uploaded=%d)",
+        os_log(OS_LOG_DEFAULT, "[IntelXeMTL] IntelXeMTLDevice initialized (port=0x%x, regID=0x%llx, hwUC=0x%x, heapVa=0x%llx, arenaVa=0x%llx, uploaded=%d)",
                acceleratorPort, (unsigned long long)[self registryID], _xeUserClient,
-               (unsigned long long)_rcsStateHeapVa, (int)_rcsStateUploaded);
+               (unsigned long long)_rcsStateHeapVa, (unsigned long long)_arenaBaseVa, (int)_rcsStateUploaded);
     }
     return self;
 }
@@ -2711,6 +3026,21 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
     return NO;
 }
 
+- (BOOL)submitHardwareBcsBatch:(const uint32_t *)dwords count:(uint32_t)count {
+    if (_xeUserClient == IO_OBJECT_NULL || !dwords || count == 0) {
+        return NO;
+    }
+    kern_return_t kr = IOConnectCallStructMethod(
+        _xeUserClient, kXeSelectorSubmitBcsCommandBatch,
+        dwords, count * sizeof(uint32_t),
+        nullptr, nullptr);
+    if (kr == KERN_SUCCESS) {
+        _hwSubmittedBatches++;
+        return YES;
+    }
+    return NO;
+}
+
 - (BOOL)submitHardwareRcsBatch:(const uint32_t *)dwords count:(uint32_t)count {
     if (_xeUserClient == IO_OBJECT_NULL || !dwords || count == 0) {
         return NO;
@@ -2720,6 +3050,41 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
         dwords, count * sizeof(uint32_t),
         nullptr, nullptr);
     if (kr == KERN_SUCCESS) {
+        _hwSubmittedBatches++;
+        return YES;
+    }
+    return NO;
+}
+
+- (BOOL)submitHardwareRcsTransaction:(const XePendingTransaction &)tx
+                           outResult:(IntelXe::XeTransactionResultWire *)outResult {
+    if (_xeUserClient == IO_OBJECT_NULL || tx.commands.empty()) {
+        return NO;
+    }
+    IntelXe::XeRcsTransactionWire wire {};
+    wire.surfaceStateUserPtr     = tx.surfaceState.empty() ? 0ULL : (uint64_t)(uintptr_t)tx.surfaceState.data();
+    wire.surfaceStateSize        = (uint32_t)tx.surfaceState.size();
+    wire.patchStateBaseAddresses = tx.patchSba ? 1U : 0U;
+    wire.dynamicStateUserPtr     = tx.dynamicState.empty() ? 0ULL : (uint64_t)(uintptr_t)tx.dynamicState.data();
+    wire.dynamicStateSize        = (uint32_t)tx.dynamicState.size();
+    wire.instructionUserPtr      = tx.instructionData.empty() ? 0ULL : (uint64_t)(uintptr_t)tx.instructionData.data();
+    wire.instructionSize         = (uint32_t)tx.instructionData.size();
+    wire.generalStateUserPtr     = tx.generalState.empty() ? 0ULL : (uint64_t)(uintptr_t)tx.generalState.data();
+    wire.generalStateSize        = (uint32_t)tx.generalState.size();
+    wire.commandsUserPtr         = (uint64_t)(uintptr_t)tx.commands.data();
+    wire.commandByteSize         = (uint32_t)(tx.commands.size() * sizeof(uint32_t));
+    wire.flags                   = tx.isGpgpu ? 1U : 0U;
+
+    IntelXe::XeTransactionResultWire res {};
+    size_t outSize = sizeof(res);
+    kern_return_t kr = IOConnectCallStructMethod(
+        _xeUserClient, kXeSelectorSubmitRcsCommandTransaction,
+        &wire, sizeof(wire),
+        &res, &outSize);
+    if (outResult) {
+        *outResult = res;
+    }
+    if (kr == KERN_SUCCESS && res.status == 0U) {
         _hwSubmittedBatches++;
         return YES;
     }
@@ -2744,8 +3109,8 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
     if (_rcsStateUploaded || _xeUserClient == IO_OBJECT_NULL) {
         return;
     }
-    uint64_t out[4] = {};
-    uint32_t outCnt = 4;
+    uint64_t out[5] = {};
+    uint32_t outCnt = 5;
     if (IOConnectCallScalarMethod(_xeUserClient, kXeSelectorGetRcsHeapInfo,
                                   nullptr, 0, out, &outCnt) != KERN_SUCCESS || outCnt < 4) {
         return;
@@ -2754,6 +3119,7 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
     _rcsStateHeapSize = (uint32_t)out[1];
     _frontFbVa        = out[2];
     _backFbVa         = out[3];
+    _arenaBaseVa      = (outCnt >= 5U) ? out[4] : 0ULL;
     if (_rcsStateHeapVa == 0ULL || _rcsStateHeapSize < 0x10000U || _frontFbVa == 0ULL) {
         return;
     }
@@ -2853,6 +3219,7 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
 
 - (uint64_t)rcsStateHeapPpgttVa { return _rcsStateHeapVa; }
 - (uint32_t)rcsStateHeapSize { return _rcsStateHeapSize; }
+- (uint64_t)arenaBasePpgttVa { return _arenaBaseVa; }
 - (BOOL)rcsStateHeapUploaded { return _rcsStateUploaded; }
 
 - (uint64_t)hardwareCompletedSubmits {
@@ -2937,9 +3304,28 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
 - (NSUInteger)maxArgumentBufferSamplerCount { return 16U; }
 - (BOOL)areProgrammableSamplePositionsSupported { return NO; }
 - (uint64_t)recommendedMaxWorkingSetSize { return 1536ULL * 1024ULL * 1024ULL; }
-- (NSUInteger)maxBufferLength { return 256ULL * 1024ULL * 1024ULL; }
-- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1U, 1U, 1U); }
-- (NSUInteger)maxThreadgroupMemoryLength { return 0U; }
+- (NSUInteger)maxBufferLength { return 128ULL * 1024ULL * 1024ULL; }
+- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(256U, 256U, 64U); }
+- (NSUInteger)maxThreadgroupMemoryLength { return 32768U; }
+- (id<MTLEvent>)newEvent {
+    IntelXeMTLEvent *ev = [IntelXeMTLEvent new];
+    ev.device = self;
+    return ev;
+}
+- (id<MTLSharedEvent>)newSharedEvent {
+    IntelXeMTLSharedEvent *se = [IntelXeMTLSharedEvent new];
+    se.device = self;
+    return se;
+}
+- (id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)sharedEventHandle {
+    (void)sharedEventHandle;
+    return [self newSharedEvent];
+}
+- (id<MTLFence>)newFence {
+    IntelXeMTLFence *f = [IntelXeMTLFence new];
+    f.device = self;
+    return f;
+}
 
 - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
     return gpuFamily == MTLGPUFamilyMac2;
@@ -3044,6 +3430,8 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
     IntelXeMTLDepthStencilState *ds = [IntelXeMTLDepthStencilState new];
     ds.device = self;
     ds.label = descriptor.label;
+    ds.depthCompareFunction = descriptor.depthCompareFunction;
+    ds.depthWriteEnabled = descriptor.depthWriteEnabled;
     return ds;
 }
 
@@ -3067,14 +3455,40 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
         return nil;
     }
 
+    IntelXeMTLFunction *vsFn = (IntelXeMTLFunction *)descriptor.vertexFunction;
+    IntelXeMTLFunction *fsFn = (IntelXeMTLFunction *)descriptor.fragmentFunction;
+
     IntelXeMTLRenderPipelineState *pso = [IntelXeMTLRenderPipelineState new];
     pso.device = self;
     pso.label = descriptor.label ?: @"IntelXeGen12PSO";
-    const char *vsName = descriptor.vertexFunction.name.UTF8String ?: "vertex_main";
-    const char *fsName = (descriptor.fragmentFunction && descriptor.fragmentFunction.name)
-        ? descriptor.fragmentFunction.name.UTF8String : "fragment_main";
-    pso.vertexShader = IntelXe::Gen12::compileAirToGen12Isa(vsName, false);
-    pso.fragmentShader = IntelXe::Gen12::compileAirToGen12Isa(fsName, true);
+    pso.alphaBlendEnabled = descriptor.colorAttachments[0].blendingEnabled;
+
+    const char *vsName = vsFn.name.UTF8String ?: "vertex_main";
+    const char *fsName = (fsFn && fsFn.name) ? fsFn.name.UTF8String : "fragment_main";
+
+    if (vsFn.mslSource.length > 0U) {
+        pso.vertexShader = IntelXe::Gen12::compileMslSourceToGen12Isa(
+            vsFn.mslSource.UTF8String, vsName, IntelXe::Gen12::ShaderStage::Vertex);
+        pso.customIsaCompiled = YES;
+    } else {
+        pso.vertexShader = IntelXe::Gen12::compileAirToGen12Isa(
+            vsName, false, nullptr,
+            vsFn.rawAirData ? vsFn.rawAirData.bytes : nullptr,
+            vsFn.rawAirData ? vsFn.rawAirData.length : 0U);
+    }
+
+    if (fsFn && fsFn.mslSource.length > 0U) {
+        pso.fragmentShader = IntelXe::Gen12::compileMslSourceToGen12Isa(
+            fsFn.mslSource.UTF8String, fsName, IntelXe::Gen12::ShaderStage::Fragment);
+        pso.customIsaCompiled = YES;
+    } else {
+        pso.fragmentShader = IntelXe::Gen12::compileAirToGen12Isa(
+            fsName, true, nullptr,
+            (fsFn && fsFn.rawAirData) ? fsFn.rawAirData.bytes : nullptr,
+            (fsFn && fsFn.rawAirData) ? fsFn.rawAirData.length : 0U);
+    }
+    pso.psUsesSampler = (pso.fragmentShader.kind == IntelXe::Gen12::BuiltinShaderKind::TexturedQuadPS ||
+                         pso.fragmentShader.kind == IntelXe::Gen12::BuiltinShaderKind::AlphaCompositePS);
     return pso;
 }
 
@@ -3117,11 +3531,12 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
     if (!nsData || nsData.length == 0U) return nil;
     IntelXe::Gen12::MetalLibrarySummary sum =
         IntelXe::Gen12::inspectMetalBinary(nsData.bytes, nsData.length);
-    if (!sum.isMetallib) return nil;
+    if (!sum.isMetallib && !sum.isLlvmBitcode) return nil;
 
     IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
     lib.device = self;
     lib.label = label ?: @"IntelXeBinaryLibrary";
+    lib.rawAirData = nsData;
     NSMutableArray<NSString *> *arr = [NSMutableArray arrayWithCapacity:sum.functionNames.size()];
     for (const auto &fn : sum.functionNames) {
         NSString *name = [NSString stringWithUTF8String:fn.c_str()];
@@ -3142,14 +3557,45 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
 }
 
 - (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError * _Nullable __autoreleasing *)error {
-    (void)source; (void)options;
-    if (error) {
-        *error = [NSError errorWithDomain:@"IntelXeMTLLibrary"
-                                     code:10
-                                 userInfo:@{NSLocalizedDescriptionKey:
-                                     @"Metal source compilation is not implemented; provide a supported precompiled metallib."}];
+    (void)options;
+    if (error) *error = nil;
+    if (!source || source.length == 0U) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"IntelXeMTLLibrary"
+                                         code:10
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Empty Metal shader source."}];
+        }
+        return nil;
     }
-    return nil;
+    const std::string srcStr(source.UTF8String);
+    const auto entries = IntelXe::Gen12::listMslEntryPoints(srcStr);
+    if (entries.empty()) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"IntelXeMTLLibrary"
+                                         code:10
+                                     userInfo:@{NSLocalizedDescriptionKey: @"No vertex, fragment, or kernel entry points found in MSL source."}];
+        }
+        return nil;
+    }
+    IntelXeMTLLibrary *lib = [IntelXeMTLLibrary new];
+    lib.device = self;
+    lib.label = @"IntelXeMslSourceLibrary";
+    lib.mslSource = source;
+    NSMutableArray<NSString *> *names = [NSMutableArray arrayWithCapacity:entries.size()];
+    NSMutableDictionary<NSString *, NSNumber *> *stageMap = [NSMutableDictionary dictionaryWithCapacity:entries.size()];
+    for (const auto &e : entries) {
+        NSString *n = [NSString stringWithUTF8String:e.name.c_str()];
+        if (n.length > 0U) {
+            [names addObject:n];
+            MTLFunctionType ft = MTLFunctionTypeKernel;
+            if (e.stage == IntelXe::Gen12::ShaderStage::Vertex) ft = MTLFunctionTypeVertex;
+            else if (e.stage == IntelXe::Gen12::ShaderStage::Fragment) ft = MTLFunctionTypeFragment;
+            stageMap[n] = @(ft);
+        }
+    }
+    lib.parsedFunctionNames = names;
+    lib.functionStageMap = stageMap;
+    return lib;
 }
 
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError * _Nullable __autoreleasing *)error {
@@ -3163,7 +3609,7 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
     if (!lib && error) {
         *error = [NSError errorWithDomain:@"IntelXeMTLLibrary" code:11
                                  userInfo:@{NSLocalizedDescriptionKey:
-                                     @"The supplied data is not a metallib with a function list understood by this prototype."}];
+                                     @"The supplied data is not a supported metallib or LLVM AIR bitcode module."}];
     }
     return lib;
 }
@@ -3188,14 +3634,26 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction error:(NSError * _Nullable __autoreleasing *)error {
     if (error) *error = nil;
-    if (!computeFunction) {
+    if (!computeFunction || ![computeFunction isKindOfClass:[IntelXeMTLFunction class]]) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLComputePipeline" code:1
-            userInfo:@{NSLocalizedDescriptionKey: @"A compute function is required."}];
+            userInfo:@{NSLocalizedDescriptionKey: @"A valid IntelXe compute function is required."}];
         return nil;
     }
+    IntelXeMTLFunction *csFn = (IntelXeMTLFunction *)computeFunction;
     IntelXeMTLComputePipelineState *cpso = [IntelXeMTLComputePipelineState new];
     cpso.device = self;
-    cpso.label = computeFunction.name ?: @"IntelXeComputePSO";
+    cpso.label = csFn.name ?: @"IntelXeComputePSO";
+    const char *csName = csFn.name.UTF8String ?: "compute_main";
+    if (csFn.mslSource.length > 0U) {
+        cpso.computeShader = IntelXe::Gen12::compileMslSourceToGen12Isa(
+            csFn.mslSource.UTF8String, csName, IntelXe::Gen12::ShaderStage::Compute);
+    } else {
+        cpso.computeShader = IntelXe::Gen12::compileAirToGen12Isa(
+            csName, false, nullptr,
+            csFn.rawAirData ? csFn.rawAirData.bytes : nullptr,
+            csFn.rawAirData ? csFn.rawAirData.length : 0U,
+            true);
+    }
     return cpso;
 }
 
