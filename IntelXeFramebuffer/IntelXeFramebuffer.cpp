@@ -500,7 +500,7 @@ IOReturn IntelXeFramebuffer::getAttribute(IOSelect attribute, uintptr_t *value) 
         case kIOPowerAttribute:
             *value = fPowerState;
             return kIOReturnSuccess;
-        case 'bklt':
+        case kIntelXeBacklightAttribute:
             *value = fBacklightReady ? fSavedPwmDuty : 0U;
             return fBacklightReady ? kIOReturnSuccess : kIOReturnUnsupported;
         default:
@@ -509,7 +509,7 @@ IOReturn IntelXeFramebuffer::getAttribute(IOSelect attribute, uintptr_t *value) 
 }
 
 IOReturn IntelXeFramebuffer::setAttribute(IOSelect attribute, uintptr_t value) {
-    if (attribute == 'bklt') {
+    if (attribute == kIntelXeBacklightAttribute) {
         return setBacklightDuty(static_cast<uint32_t>(value))
             ? kIOReturnSuccess : kIOReturnUnsupported;
     }
@@ -586,7 +586,7 @@ IOReturn IntelXeFramebuffer::getAttributeForConnection(IOIndex connectIndex, IOS
         *value = fPowerState;
         return kIOReturnSuccess;
     }
-    if (attribute == 'bklt') {
+    if (attribute == kIntelXeBacklightAttribute) {
         if (!value) {
             return kIOReturnBadArgument;
         }
@@ -604,7 +604,7 @@ IOReturn IntelXeFramebuffer::setAttributeForConnection(IOIndex connectIndex, IOS
     if (attribute == kConnectionPower) {
         return setAttribute(kIOPowerAttribute, value);
     }
-    if (attribute == 'bklt') {
+    if (attribute == kIntelXeBacklightAttribute) {
         return setBacklightDuty(static_cast<uint32_t>(value))
             ? kIOReturnSuccess : kIOReturnUnsupported;
     }

@@ -350,6 +350,18 @@ bool IntelXeGGTT::mapContiguous(uint32_t allocId, uint64_t cpuPhysBase, GgttCach
         uint64_t pte = 0;
         if (!encodePte(pagePhys, cache, true, pte) ||
             !fBackend->writePte(range->startEntry + i, pte)) {
+            bool rollbackOk = true;
+            for (uint32_t j = 0; j < i; ++j) {
+                if (!fBackend->writePte(range->startEntry + j, 0ULL)) {
+                    rollbackOk = false;
+                }
+            }
+            if (i > 0 && !fBackend->flushTlb()) {
+                rollbackOk = false;
+            }
+            if (rollbackOk) {
+                range->mapped = false;
+            }
             return false;
         }
     }
@@ -384,6 +396,18 @@ bool IntelXeGGTT::mapPages(uint32_t allocId, const uint64_t *cpuPhysPages, size_
         uint64_t pte = 0;
         if (!encodePte(cpuPhysPages[i], cache, true, pte) ||
             !fBackend->writePte(range->startEntry + static_cast<uint32_t>(i), pte)) {
+            bool rollbackOk = true;
+            for (size_t j = 0; j < i; ++j) {
+                if (!fBackend->writePte(range->startEntry + static_cast<uint32_t>(j), 0ULL)) {
+                    rollbackOk = false;
+                }
+            }
+            if (i > 0 && !fBackend->flushTlb()) {
+                rollbackOk = false;
+            }
+            if (rollbackOk) {
+                range->mapped = false;
+            }
             return false;
         }
     }

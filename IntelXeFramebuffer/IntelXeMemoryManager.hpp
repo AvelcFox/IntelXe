@@ -10,8 +10,8 @@
 
 namespace IntelXe {
 
-constexpr size_t   kMaxMemoryObjects           = 128;
-constexpr uint64_t kDefaultGraphicsBudgetBytes = 512ULL * 1024ULL * 1024ULL; // Conservative 512 MB cap on 8 GB host
+constexpr size_t   kMaxMemoryObjects           = 1024;
+constexpr uint64_t kDefaultGraphicsBudgetBytes = 1024ULL * 1024ULL * 1024ULL; // 1 GB budget on 8 GB host
 constexpr uint64_t kMaxSingleAllocBytes        = 256ULL * 1024ULL * 1024ULL; // 256 MB per-object cap
 
 enum class MemoryDomain : uint8_t {
@@ -84,6 +84,7 @@ public:
     const GpuMemoryObject *getObject(uint32_t id) const;
     uint64_t getPagePhysAddr(uint32_t id, uint32_t pageIndex) const;
     bool flushCpuCache(uint32_t id) const;
+    bool flushCpuCacheRange(uint32_t id, uint64_t offset, uint64_t size) const;
 
     // Host test helpers (no effect on KERNEL hardware paths)
     void setSimulateAllocFailure(bool fail) { fSimulateAllocFailure = fail; }
@@ -94,6 +95,8 @@ private:
         GpuMemoryObject obj {};
 #ifdef KERNEL
         IOBufferMemoryDescriptor *descriptor = nullptr;
+#else
+        void *hostBacking = nullptr;
 #endif
     };
 

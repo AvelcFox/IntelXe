@@ -3,6 +3,8 @@
 #ifdef KERNEL
 #include <IOKit/IOLib.h>
 #define XE_MM_LOG(fmt, ...) IOLog("[IntelXeMM] " fmt "\n", ##__VA_ARGS__)
+#else
+#include <stdlib.h>
 #endif
 
 namespace IntelXe {
@@ -47,6 +49,8 @@ void IntelXeMemoryManager::abandonAndPinAll() {
     for (size_t i = 0; i < kMaxMemoryObjects; ++i) {
 #ifdef KERNEL
         fSlots[i].descriptor = nullptr;
+#else
+        fSlots[i].hostBacking = nullptr;
 #endif
         fSlots[i].obj = {};
     }
@@ -101,7 +105,12 @@ void IntelXeMemoryManager::destroySlot(Slot &slot) {
         }
     }
 #else
-    (void)backingMustStayPinned;
+    if (slot.hostBacking) {
+        if (!backingMustStayPinned) {
+            free(slot.hostBacking);
+        }
+        slot.hostBacking = nullptr;
+    }
 #endif
 
     if (fAllocatedBytes >= slot.obj.sizeBytes) {
@@ -217,7 +226,17 @@ bool IntelXeMemoryManager::allocate(uint64_t sizeBytes, uint64_t alignBytes, Mem
         return false;
     }
     fSimPhysCursor = physAddr + alignedSize;
-    virtAddr = nullptr;
+    if (flags & MemFlags::CpuVisible) {
+        void *buf = calloc(1U, static_cast<size_t>(alignedSize));
+        if (!buf) {
+            return false;
+        }
+        fSlots[freeIdx].hostBacking = buf;
+        virtAddr = buf;
+    } else {
+        fSlots[freeIdx].hostBacking = nullptr;
+        virtAddr = nullptr;
+    }
 #endif
 
     GpuMemoryObject &obj = fSlots[freeIdx].obj;
@@ -279,11 +298,6 @@ bool IntelXeMemoryManager::mapToGgtt(uint32_t id, GgttCachePolicy cache, uint64_
     if (slot->obj.ggttMapped) {
         return true;
     }
-    // mapContiguous() derives every GGTT PTE from the first physical address.
-    // Refuse scatter/gather objects rather than silently mapping unrelated pages.
-    if (!(slot->obj.flags & MemFlags::Contiguous)) {
-        return false;
-    }
 
     GgttRange range {};
     if (!fGgtt->allocateRange(slot->obj.sizeBytes, alignBytes, range)) {
@@ -295,7 +309,39 @@ bool IntelXeMemoryManager::mapToGgtt(uint32_t id, GgttCachePolicy cache, uint64_
     slot->obj.ggttOffset  = range.ggttOffset;
     slot->obj.ggttAllocId = range.allocId;
     slot->obj.ggttMapped  = true;
-    if (!fGgtt->mapContiguous(range.allocId, slot->obj.cpuPhysAddr, cache)) {
+
+    bool mappedOk = false;
+    if (slot->obj.flags & MemFlags::Contiguous) {
+        mappedOk = fGgtt->mapContiguous(range.allocId, slot->obj.cpuPhysAddr, cache);
+    } else {
+        const uint32_t pageCount = range.pageCount;
+#ifdef KERNEL
+        const size_t bufBytes = static_cast<size_t>(pageCount) * sizeof(uint64_t);
+        uint64_t *pages = static_cast<uint64_t *>(IOMalloc(bufBytes));
+#else
+        uint64_t *pages = static_cast<uint64_t *>(calloc(pageCount, sizeof(uint64_t)));
+#endif
+        if (pages) {
+            bool physOk = true;
+            for (uint32_t p = 0; p < pageCount; ++p) {
+                pages[p] = getPagePhysAddr(id, p);
+                if (pages[p] == 0ULL) {
+                    physOk = false;
+                    break;
+                }
+            }
+            if (physOk) {
+                mappedOk = fGgtt->mapPages(range.allocId, pages, pageCount, cache);
+            }
+#ifdef KERNEL
+            IOFree(pages, bufBytes);
+#else
+            free(pages);
+#endif
+        }
+    }
+
+    if (!mappedOk) {
         if (fGgtt->unmapAndFree(range.allocId)) {
             slot->obj.ggttOffset  = kInvalidGgttOffset;
             slot->obj.ggttAllocId = 0;
@@ -391,14 +437,32 @@ bool IntelXeMemoryManager::flushCpuCache(uint32_t id) const {
     if (!slot || !slot->obj.allocated) {
         return false;
     }
+    return flushCpuCacheRange(id, 0ULL, slot->obj.sizeBytes);
+}
+
+bool IntelXeMemoryManager::flushCpuCacheRange(uint32_t id, uint64_t offset, uint64_t size) const {
+    if (!fInitialized) {
+        return false;
+    }
+    const Slot *slot = findSlotConst(id);
+    if (!slot || !slot->obj.allocated) {
+        return false;
+    }
+    if (offset > slot->obj.sizeBytes || size > (slot->obj.sizeBytes - offset)) {
+        return false;
+    }
+    if (size == 0ULL) {
+        return true;
+    }
 #if defined(KERNEL) && defined(__x86_64__)
     if (!slot->obj.cpuVirtAddr || slot->obj.sizeBytes == 0) {
         return false;
     }
+    const uint64_t alignedOff = offset & ~63ULL;
+    const uint64_t endOff     = offset + size;
     const uint8_t *base = static_cast<const uint8_t *>(slot->obj.cpuVirtAddr);
-    const size_t total  = static_cast<size_t>(slot->obj.sizeBytes);
     __asm__ volatile("mfence" ::: "memory");
-    for (size_t off = 0; off < total; off += 64U) {
+    for (uint64_t off = alignedOff; off < endOff; off += 64ULL) {
         __asm__ volatile("clflush (%0)" :: "r"(base + off) : "memory");
     }
     __asm__ volatile("mfence" ::: "memory");

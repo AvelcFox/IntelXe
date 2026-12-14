@@ -189,6 +189,10 @@ DIAG_OBJS+=("${DIAG_OBJ}/IntelXeKmodInfo.o")
 DIAG_SOURCES=(
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePCI.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeMMIO.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeAUX.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDPCD.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXePHY.cpp"
+  "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayTopology.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePowerWell.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXePPS.cpp"
   "${ROOT_DIR}/IntelXeFramebuffer/IntelXeDisplayDiagnostics.cpp"

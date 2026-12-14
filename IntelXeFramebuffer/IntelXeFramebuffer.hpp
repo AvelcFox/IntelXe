@@ -15,6 +15,7 @@ class IntelXeFramebuffer : public IOFramebuffer {
     OSDeclareDefaultStructors(IntelXeFramebuffer)
 
 public:
+    static constexpr IOSelect kIntelXeBacklightAttribute = 0x626B6C74U; // 'bklt'
     bool init(OSDictionary *dictionary = nullptr) override;
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
