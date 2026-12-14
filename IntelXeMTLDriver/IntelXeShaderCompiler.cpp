@@ -1,106 +1,110 @@
 #include "IntelXeShaderCompiler.hpp"
+#include "IntelXeAirBitcodeReader.hpp"
 #include "IntelXeGen12Isa.hpp"
+#include "IntelXeMslFrontend.hpp"
 
 #include <cstring>
 
 namespace IntelXe::Gen12 {
 
-static uint32_t readLe32(const uint8_t *p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
-
-static uint32_t readBe32(const uint8_t *p) {
-    return (static_cast<uint32_t>(p[0]) << 24) |
-           (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8) |
-           static_cast<uint32_t>(p[3]);
-}
-
-static uint64_t readLe64(const uint8_t *p) {
-    return static_cast<uint64_t>(readLe32(p)) |
-           (static_cast<uint64_t>(readLe32(p + 4)) << 32);
-}
-
 MetalLibrarySummary inspectMetalBinary(const void *data, size_t length) {
     MetalLibrarySummary out {};
     out.byteLength = length;
-    if (!data || length < 8U) {
-        return out;
-    }
-    const auto *b = static_cast<const uint8_t *>(data);
-    if (b[0] == 0xCAU && b[1] == 0xFEU && b[2] == 0xBAU && b[3] == 0xBEU) {
-        const uint32_t nfat = readBe32(b + 4);
-        if (nfat > 0U && nfat <= 64U && static_cast<size_t>(nfat) * 20U + 8U <= length) {
-            for (uint32_t i = 0; i < nfat; ++i) {
-                const uint8_t *arch = b + 8U + i * 20U;
-                const uint32_t off = readBe32(arch + 8U);
-                const uint32_t sz = readBe32(arch + 12U);
-                if (off < length && sz >= 8U && static_cast<size_t>(sz) <= length - off) {
-                    const uint8_t *slice = b + off;
-                    if (slice[0] == 'M' && slice[1] == 'T' && slice[2] == 'L' && slice[3] == 'B') {
-                        MetalLibrarySummary sub = inspectMetalBinary(slice, sz);
-                        sub.byteLength = length;
-                        return sub;
-                    }
-                }
-            }
-        }
-        return out;
-    }
-    if (b[0] == 'M' && b[1] == 'T' && b[2] == 'L' && b[3] == 'B') {
-        out.isMetallib = true;
-        out.versionMajor = static_cast<uint32_t>(b[4]) | (static_cast<uint32_t>(b[5]) << 8);
-        out.versionMinor = static_cast<uint32_t>(b[6]) | (static_cast<uint32_t>(b[7]) << 8);
-        // MTLB header (88 bytes): function list offset at +24 (u64), size at +32 (u64)
-        if (length >= 48U) {
-            const uint64_t fnOff = readLe64(b + 24);
-            const uint64_t fnSize = readLe64(b + 32);
-            if (fnOff < length && fnSize > 4U &&
-                fnSize <= static_cast<uint64_t>(length) - fnOff) {
-                const uint8_t *cur = b + fnOff;
-                const uint8_t *end = cur + fnSize;
-                // Scan for "NAME" tag records inside the MTLB function list
-                while (cur + 8 <= end && out.functionNames.size() < 256U) {
-                    if (cur[0] == 'N' && cur[1] == 'A' && cur[2] == 'M' && cur[3] == 'E') {
-                        const uint16_t nameLen = static_cast<uint16_t>(cur[4]) |
-                                                 (static_cast<uint16_t>(cur[5]) << 8);
-                        if (nameLen > 1U && cur + 6U + nameLen <= end) {
-                            const char *s = reinterpret_cast<const char *>(cur + 6U);
-                            size_t slen = 0;
-                            while (slen < nameLen && s[slen] != '\0') {
-                                ++slen;
-                            }
-                            if (slen > 0U) {
-                                out.functionNames.emplace_back(s, slen);
-                            }
-                            cur += 6U + nameLen;
-                            continue;
-                        }
-                    }
-                    ++cur;
-                }
-            }
-        }
-    } else if (b[0] == 0x42U && b[1] == 0x43U && b[2] == 0xC0U && b[3] == 0xDEU) {
-        out.isLlvmBitcode = true;
+    const AirParseResult parsed = inspectAirPayload(data, length);
+    out.isMetallib = parsed.isMetallib;
+    out.isLlvmBitcode = parsed.isLlvmBitcode;
+    out.versionMajor = parsed.versionMajor;
+    out.versionMinor = parsed.versionMinor;
+    out.functionNames.reserve(parsed.functions.size());
+    for (const auto &fn : parsed.functions) {
+        out.functionNames.push_back(fn.name);
     }
     return out;
 }
 
+CompiledGen12Shader compileMslSourceToGen12Isa(const std::string &mslSource,
+                                               const std::string &funcName,
+                                               ShaderStage fallbackStage,
+                                               std::string *outError) {
+    IrFunction ir = compileMslToIr(mslSource, funcName);
+    if (ir.valid) {
+        const IsaLoweringResult isa = compileIrToGen12Isa(ir);
+        if (isa.valid) {
+            CompiledGen12Shader out {};
+            if (ir.stage == ShaderStage::Vertex) {
+                out.kind = BuiltinShaderKind::PassThroughVS;
+            } else if (ir.usesSampler) {
+                out.kind = BuiltinShaderKind::TexturedQuadPS;
+            } else {
+                out.kind = BuiltinShaderKind::SolidColorPS;
+            }
+            out.euInstructions = isa.instructions;
+            out.grfCount = isa.grfCount;
+            out.dispatchWidth = isa.dispatchWidth;
+            return out;
+        }
+        if (outError) {
+            *outError = isa.error;
+        }
+    } else if (outError) {
+        *outError = ir.error;
+    }
+
+    // Clean fallback to verified Gen12 builtin kernel if MSL parsing failed
+    const bool isFrag = (fallbackStage == ShaderStage::Fragment);
+    return compileAirToGen12Isa(funcName.c_str(), isFrag, nullptr, nullptr, 0,
+                                fallbackStage == ShaderStage::Compute);
+}
+
 CompiledGen12Shader compileAirToGen12Isa(const char *funcName, bool isFragment,
-                                         const MetalLibrarySummary *libSummary) {
+                                         const MetalLibrarySummary *libSummary,
+                                         const void *rawAirData,
+                                         size_t rawAirLength,
+                                         bool isCompute) {
     (void)libSummary;
+    const ShaderStage stage = isCompute ? ShaderStage::Compute
+                                        : (isFragment ? ShaderStage::Fragment : ShaderStage::Vertex);
+
+    // Attempt full AIR LLVM bitcode decoding -> SSA IR -> Gen12 EU ISA first
+    if (rawAirData && rawAirLength >= 8U) {
+        const AirParseResult decoded = decodeAirBitcodeToIr(
+            rawAirData, rawAirLength, funcName ? std::string(funcName) : std::string(), stage);
+        if (decoded.irLowered && decoded.loweredIr.valid) {
+            const IsaLoweringResult isa = compileIrToGen12Isa(decoded.loweredIr);
+            if (isa.valid) {
+                CompiledGen12Shader out {};
+                out.kind = isFragment ? (decoded.loweredIr.usesSampler ? BuiltinShaderKind::TexturedQuadPS
+                                                                       : BuiltinShaderKind::SolidColorPS)
+                                      : BuiltinShaderKind::PassThroughVS;
+                out.euInstructions = isa.instructions;
+                out.grfCount = isa.grfCount;
+                out.dispatchWidth = isa.dispatchWidth;
+                return out;
+            }
+        }
+    }
+
+    // Fallback to verified builtin Gen12 EU ISA kernels
     CompiledGen12Shader out = compileMetalFunctionToGen12(funcName, isFragment);
-    if (!isFragment) {
+    if (isCompute) {
+        IrFunction emptyCs {};
+        emptyCs.name = funcName ? funcName : "compute_noop";
+        emptyCs.stage = ShaderStage::Compute;
+        emptyCs.valid = true;
+        const IsaLoweringResult isa = compileIrToGen12Isa(emptyCs);
+        out.euInstructions = isa.instructions;
+        out.grfCount = isa.grfCount;
+        out.dispatchWidth = 8U;
+    } else if (!isFragment) {
         out.euInstructions = assembleGen12PassThroughVs();
+        out.dispatchWidth = 8U;
     } else if (out.kind == BuiltinShaderKind::AlphaCompositePS ||
                out.kind == BuiltinShaderKind::TexturedQuadPS) {
         out.euInstructions = assembleGen12TexturedCompositePs();
+        out.dispatchWidth = 16U;
     } else {
         out.euInstructions = assembleGen12SolidColorPs();
+        out.dispatchWidth = 16U;
     }
     return out;
 }
