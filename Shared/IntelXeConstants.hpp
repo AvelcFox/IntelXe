@@ -59,4 +59,7 @@ constexpr const char *kBootArgReadOnly      = "-intelxe_ro";
 constexpr const char *kBootArgNoAccel       = "-intelxe_noaccel";
 constexpr const char *kBootArgDiagPattern   = "-intelxe_diag_pattern";
 
+// IOAccelerator::newUserClient type to open IntelXeUserClient via acceleratorPort (sandbox-compatible)
+constexpr uint32_t kIntelXeAccelBridgeUserClientType = 0x58450001U;
+
 } // namespace IntelXe

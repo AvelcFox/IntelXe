@@ -433,11 +433,26 @@ bool IntelXePCI::submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t 
     return fBcsCtx.submitBlitBatch(rects, count, flipAfterSubmit, nullptr);
 }
 
+bool IntelXePCI::submitUserBcsCommandBatch(const uint32_t *dwords, uint32_t count) {
+    if (!fBcsCtx.isInitialized() || !dwords || count == 0) {
+        return false;
+    }
+    return fBcsCtx.submitBcsCommandBatch(dwords, count, nullptr);
+}
+
 bool IntelXePCI::submitUserRcsBatch(const uint32_t *dwords, uint32_t count) {
     if (!fBcsCtx.isInitialized() || !dwords || count == 0) {
         return false;
     }
     return fBcsCtx.submitRcsBatch(dwords, count, nullptr);
+}
+
+bool IntelXePCI::submitUserRcsTransaction(const IntelXe::RcsTransactionInput &tx,
+                                          IntelXe::RcsSubmitResult &outResult) {
+    if (!fBcsCtx.isInitialized()) {
+        return false;
+    }
+    return fBcsCtx.submitRcsTransaction(tx, &outResult);
 }
 
 bool IntelXePCI::uploadUserRcsState(uint32_t byteOffset, const void *data, uint32_t byteSize) {
@@ -448,11 +463,12 @@ bool IntelXePCI::uploadUserRcsState(uint32_t byteOffset, const void *data, uint3
 }
 
 bool IntelXePCI::mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount,
-                                     uint32_t &outSlot, uint64_t &outGpuVa) {
+                                     uint32_t &outSlot, uint64_t &outGpuVa,
+                                     IntelXe::PpgttCachePolicy policy) {
     if (!fBcsCtx.isInitialized()) {
         return false;
     }
-    return fBcsCtx.mapUserSurfacePages(physAddrs, pageCount, outSlot, outGpuVa);
+    return fBcsCtx.mapUserSurfacePages(physAddrs, pageCount, outSlot, outGpuVa, policy);
 }
 
 bool IntelXePCI::unmapUserSurface(uint32_t slot) {

@@ -66,4 +66,30 @@ enum class DisplayModeKind : uint8_t {
     Other
 };
 
+struct XeRcsTransactionWire {
+    uint64_t surfaceStateUserPtr;
+    uint32_t surfaceStateSize;
+    uint32_t patchStateBaseAddresses; // 1 = patch STATE_BASE_ADDRESS in command stream
+    uint64_t dynamicStateUserPtr;
+    uint32_t dynamicStateSize;
+    uint32_t reserved0;
+    uint64_t instructionUserPtr;
+    uint32_t instructionSize;
+    uint32_t reserved1;
+    uint64_t generalStateUserPtr;
+    uint32_t generalStateSize;
+    uint32_t reserved2;
+    uint64_t commandsUserPtr;
+    uint32_t commandByteSize;
+    uint32_t flags; // bit 0: GPGPU workload
+};
+
+struct XeTransactionResultWire {
+    uint64_t gpuStartNs;
+    uint64_t gpuEndNs;
+    uint64_t submitSeq;
+    uint32_t status;
+    uint32_t reserved;
+};
+
 } // namespace IntelXe

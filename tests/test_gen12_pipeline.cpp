@@ -5,6 +5,7 @@
 
 #include "IntelXeMTLDriver/IntelXeGen12Pipeline.hpp"
 #include "IntelXeMTLDriver/IntelXeGen12Isa.hpp"
+#include "Shared/IntelXeBcsBatchValidation.hpp"
 #include "Shared/IntelXeRcsBatchValidation.hpp"
 #include "Shared/IntelXeTextureSampling.hpp"
 
@@ -137,9 +138,11 @@ static void testRcsBatchTerminalMarkerHandling() {
     assert(getRcsBatchRingDwordCount(2U, 12U, ringDwords));
     assert(ringDwords == 12U);
     assert(!getRcsBatchRingDwordCount(2U, 11U, ringDwords));
-    assert(getRcsBatchRingDwordCount(kRcsMaxBatchDwords, 4096U, ringDwords));
+    assert(getRcsBatchRingDwordCount(kRcsMaxBatchDwords, kRcsMaxBatchDwords + 16U, ringDwords));
     assert(ringDwords == (kRcsMaxBatchDwords + 10U));
-    assert(!getRcsBatchRingDwordCount(kRcsMaxBatchDwords, ringDwords - 1U, ringDwords));
+    const uint32_t maxRingNeeded = ringDwords;
+    assert(!getRcsBatchRingDwordCount(kRcsMaxBatchDwords, 4096U, ringDwords));
+    assert(!getRcsBatchRingDwordCount(kRcsMaxBatchDwords, maxRingNeeded - 1U, ringDwords));
     assert(!getRcsBatchRingDwordCount(0U, 4096U, ringDwords));
 }
 
@@ -161,15 +164,27 @@ static void testRcsCommandWhitelist() {
     assert(validateRcsBatchCommands(generated.data(),
                                     static_cast<uint32_t>(generated.dwordCount())));
 
-    const uint32_t badSba[] = {
+    // Out-of-range General State Base (< 0x01000000 with ModifyEnable=1) must fail.
+    const uint32_t badSbaLow[] = {
         Gen12::kStateBaseAddress,
-        0xDEAD0011U, 0U, 0x00010000U,
+        0x00100011U, 0U, 0x00010000U,
         0x03000011U, 0U, 0x03004011U, 0U,
         0x00000011U, 0U, 0x03008011U, 0U,
         0x00004001U, 0x00004001U, 1U, 0x00004001U,
         0U, 0U, 0U, 0U, 0U, 0U
     };
-    assert(!validateRcsBatchCommands(badSba, 22U));
+    assert(!validateRcsBatchCommands(badSbaLow, 22U));
+
+    // Out-of-range Surface State Base (>= 4 GB) must fail.
+    const uint32_t badSbaHigh[] = {
+        Gen12::kStateBaseAddress,
+        0x0300C011U, 0U, 0x00010000U,
+        0x00000011U, 1U, 0x03004011U, 0U,
+        0x00000011U, 0U, 0x03008011U, 0U,
+        0x00004001U, 0x00004001U, 1U, 0x00004001U,
+        0U, 0U, 0U, 0U, 0U, 0U
+    };
+    assert(!validateRcsBatchCommands(badSbaHigh, 22U));
 
     const uint32_t safeBatch[] = {
         Gen12::kPipelineSelect3D,
@@ -177,10 +192,49 @@ static void testRcsCommandWhitelist() {
         (1U << 20) | (1U << 12) | (1U << 5),
         0U, 0U, 0U, 0U,
         Gen12::k3DStateVfTopology, 4U,
-        Gen12::k3DPrimitive, 0U, 3U, 0U, 1U, 0U, 0U
+        Gen12::k3DPrimitive, 0U, 1024U, 0U, 4U, 0U, 0U
     };
     assert(validateRcsBatchCommands(safeBatch,
                                     static_cast<uint32_t>(sizeof(safeBatch) / sizeof(safeBatch[0]))));
+
+    const uint32_t indexedDrawBatch[] = {
+        kRcs3DStateIndexBuffer, 0x02U, 0x10000000U, 0U, 4096U,
+        Gen12::k3DPrimitive, (1U << 10), 2048U, 0U, 1U, 0U, 0U
+    };
+    assert(validateRcsBatchCommands(indexedDrawBatch,
+                                    static_cast<uint32_t>(sizeof(indexedDrawBatch) / sizeof(indexedDrawBatch[0]))));
+
+    const uint32_t badIndexBuffer[] = {
+        kRcs3DStateIndexBuffer, 0x02U, 0x00080000U, 0U, 4096U
+    };
+    assert(!validateRcsBatchCommands(badIndexBuffer, 5U));
+
+    // Compiled custom MSL/VS kernels with arbitrary valid offsets are allowed.
+    const uint32_t compiledVsKernel[] = {
+        Gen12::k3DStateVs, 0x00000300U, 0U, 0U, 0U, 0U,
+        0x00100800U, 0x7E000001U, 0U
+    };
+    assert(validateRcsBatchCommands(compiledVsKernel, 9U));
+
+    // Zero vertex/instance draw must be rejected.
+    const uint32_t zeroDraw[] = {
+        Gen12::k3DPrimitive, 0U, 0U, 0U, 1U, 0U, 0U
+    };
+    assert(!validateRcsBatchCommands(zeroDraw, 7U));
+
+    // GPGPU compute workload sequence must pass structural validation.
+    const uint32_t gpgpuBatch[] = {
+        kRcsPipelineSelectGpgpu,
+        kRcsMediaVfeState, 0U, 0U, (64U << 16) | 16U, 0U, 0U, 0U, 0U, 0U,
+        kRcsMediaCurbeLoad, 0U, 64U, 0x00000040U,
+        kRcsMediaIdLoad, 0U, 32U, 0x00000080U,
+        kRcsGpgpuWalker,
+            0U, 0x80000000U, 0U, 0U, 0U, 0U, 0U,
+            0U, 4U, 0U, 4U, 0U, 1U, 0U,
+        kRcsMediaStateFlush, 0U
+    };
+    assert(validateRcsBatchCommands(gpgpuBatch,
+                                    static_cast<uint32_t>(sizeof(gpgpuBatch) / sizeof(gpgpuBatch[0]))));
 
     const uint32_t registerWrite[] = {0x11000001U, 0x00002000U, 0U};
     assert(!validateRcsBatchCommands(registerWrite, 3U));
@@ -196,17 +250,33 @@ static void testRcsCommandWhitelist() {
 
     const uint32_t hiddenBatchEnd[] = {Gen12::kPipelineSelect3D, kRcsMiBatchBufferEnd};
     assert(!validateRcsBatchCommands(hiddenBatchEnd, 2U));
+}
 
-    const uint32_t arbitraryVsKernel[] = {
-        Gen12::k3DStateVs, 0x00000300U, 0U, 0U, 0U, 0U,
-        0x00100800U, 0x7E000001U, 0U
+static void testBcsBatchValidation() {
+    const uint32_t validBcs[] = {
+        kBcsMiNoop,
+        kBcsXyFastColorBlt, (3U << 16) | 7680U, 0U, (1080U << 16) | 1920U,
+        0x08000000U, 0U, 0xFF112233U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+        kBcsXyFastCopyBlt, (3U << 16) | 7680U, 0U, (100U << 16) | 100U,
+        0x08000000U, 0U, 0U, 7680U, 0x10000000U, 0U,
+        kBcsMiFlushDw, 0U, 0U, 0U
     };
-    assert(!validateRcsBatchCommands(arbitraryVsKernel, 9U));
+    assert(validateBcsBatchCommands(validBcs,
+                                    static_cast<uint32_t>(sizeof(validBcs) / sizeof(validBcs[0]))));
 
-    const uint32_t oversizedDraw[] = {
-        Gen12::k3DPrimitive, 0U, 6U, 0U, 1U, 0U, 0U
+    const uint32_t badDstVaBcs[] = {
+        kBcsXyFastColorBlt, (3U << 16) | 7680U, 0U, (100U << 16) | 100U,
+        0x00100000U, 0U, 0xFFFFFFFFU, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U
     };
-    assert(!validateRcsBatchCommands(oversizedDraw, 7U));
+    assert(!validateBcsBatchCommands(badDstVaBcs, 16U));
+
+    const uint32_t postSyncFlushDw[] = {
+        kBcsMiFlushDw, 0x08000004U, 0U, 0x12345678U
+    };
+    assert(!validateBcsBatchCommands(postSyncFlushDw, 4U));
+
+    const uint32_t truncatedBcs[] = {kBcsXyFastCopyBlt, 7680U, 0U};
+    assert(!validateBcsBatchCommands(truncatedBcs, 3U));
 }
 
 static void testTextureSampling() {
@@ -248,6 +318,7 @@ int main() {
     testBuiltinIsaShape();
     testRcsBatchTerminalMarkerHandling();
     testRcsCommandWhitelist();
+    testBcsBatchValidation();
     testTextureSampling();
     std::puts("[PASS] Gen12 command encoding, RCS validation, and texture sampling tests");
     return 0;

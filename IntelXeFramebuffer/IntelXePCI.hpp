@@ -49,9 +49,13 @@ public:
     static IntelXePCI *sharedInstance();
 
     bool submitUserBlitBatch(const IntelXe::XeBlitRect *rects, uint32_t count, bool flipAfterSubmit = false);
+    bool submitUserBcsCommandBatch(const uint32_t *dwords, uint32_t count);
     bool submitUserRcsBatch(const uint32_t *dwords, uint32_t count);
+    bool submitUserRcsTransaction(const IntelXe::RcsTransactionInput &tx, IntelXe::RcsSubmitResult &outResult);
     bool uploadUserRcsState(uint32_t byteOffset, const void *data, uint32_t byteSize);
-    bool mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount, uint32_t &outSlot, uint64_t &outGpuVa);
+    bool mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount,
+                             uint32_t &outSlot, uint64_t &outGpuVa,
+                             IntelXe::PpgttCachePolicy policy = IntelXe::PpgttCachePolicy::Uncached);
     bool unmapUserSurface(uint32_t slot);
     bool setScanoutVisible(bool showGpuSurface);
     bool wakeDisplayIfNeeded();
@@ -59,6 +63,7 @@ public:
     uint64_t completedRcsSubmits() const { return fBcsCtx.completedRcsSubmits(); }
     uint64_t rcsStateHeapPpgttVa() const { return fBcsCtx.rcsStateHeapPpgttVa(); }
     uint32_t rcsStateHeapSize() const { return fBcsCtx.rcsStateHeapSize(); }
+    uint64_t arenaBasePpgttVa() const { return fBcsCtx.arenaBasePpgttVa(); }
     uint64_t frontFbPpgttVa() const { return fBcsCtx.frontFbPpgttVa(); }
     uint64_t backFbPpgttVa() const { return fBcsCtx.backFbPpgttVa(); }
 
