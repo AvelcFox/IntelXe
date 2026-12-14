@@ -41,17 +41,14 @@ Hardware addresses and firmware state can vary between boots and configurations;
 
 ### Implemented in the repository
 
-- PCI device matching and BAR discovery.
-- MMIO access abstraction with separate read-only and explicitly enabled write paths.
-- Display Engine topology and state models for pipes, planes, transcoders, DDIs, PHYs, and PLLs.
-- EDID parsing, display-mode descriptions, AUX/DPCD abstractions, and link-training state-machine models.
-- GOP-aware scanout support, GGTT PTE encoding/mapping, surface allocation, and restore logic.
-- An `IOFramebuffer` subclass and software display backend.
-- GPU memory-management and PPGTT foundations.
-- Experimental BCS command-submission code and an IOUserClient interface.
-- An experimental `IOAcceleratorFamily2` implementation.
-- An early user-space `IntelXeMTLDriver.bundle` prototype and Gen12 command-generation experiments.
-- Native macOS KEXT / bundle build and ABI audit workflow.
+- Full Tiger Lake-LP Gen12 PCI ID family matching (`0x9A78`, `0x9A40`, `0x9A49`, `0x9A59`, `0x9A60`, `0x9A68`, `0x9A70`, `0x9AC0`, `0x9AC9`, `0x9AD9`, `0x9AF8`) with default-on hardware scanout and `IOAcceleratorFamily2` plus emergency safety boot-args (`-intelxe_off`, `-intelxe_ro`, `-intelxe_nofb`, `-intelxe_noaccel`, `-intelxe_diag_pattern`).
+- MMIO access abstraction with separate read-only and write allowlists, Display Engine topology, live AUX EDID probing with fallback, Pipe Scaler modesetting, 64/128/256 hardware cursor, PWM backlight, `PIPE_DSL_A` VBL alignment, and PM sleep/wake link recovery.
+- 4-level 48-bit PPGTT (4 GB virtual address space, 4 KB granularity, lazy PT allocation, guard pages), 1 GB / 1024-object GPU memory manager, and rollback-safe GGTT PTE mapping.
+- Thread-safe (`IOLock`) BCS0 + RCS0/GPGPU Execlists command submission with a 16 MB scatter-gather PPGTT Arena, PPGTT `MI_BATCH_BUFFER_START` (with inline GGTT ring fallback), structural RCS/GPGPU and BCS command validators, GPU timestamps (`RCS0_TIMESTAMP`), and `IntelXeUserClient` (512 dynamic surfaces, atomic Arena transactions, BCS command batches).
+- `IOAcceleratorFamily2` (`IntelXeAccelerator`) with `newUserClient` bridge routing (`kIntelXeAccelBridgeUserClientType`), `isIdle()`, PM wake hook, and 3.5 GB GPU VA range.
+- Full Gen12 shader compiler stack (`IntelXeShaderIR` SSA IR, recursive-descent MSL frontend for VS/FS/CS, LLVM AIR / `MTLB` bitstream reader, Gen12 EU ISA encoder with automatic SWSB dependency insertion).
+- Upgraded `IntelXeMTLDriver.bundle` with MSL source compilation (`newLibraryWithSource:`), AIR bitcode decoding, indexed 3D draws, depth/stencil & raster state, GPGPU compute encoding, BCS blits, `MTLEvent`/`MTLSharedEvent`/`MTLFence`, and GPU timestamps.
+- Native macOS 15 x86_64 KEXT / Metal bundle build, KPI resolution audit, and host unit test suite (`test_gen12_pipeline`, `test_ppgtt_4k`, `test_shader_compiler`, `test_air_bitcode`, and display/memory tests).
 
 ### Not yet demonstrated end to end
 

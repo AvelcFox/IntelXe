@@ -177,15 +177,46 @@ jobs:
             build/IntelXeFramebuffer.kext/Contents/Info.plist \
             2>/dev/null > build/checksums.sha256 || true
 
-      - name: 8a. Build and run host-side Gen12 validation tests
+      - name: 8a. Build and run host-side Gen12, PPGTT, MSL & AIR validation tests
         if: success()
         run: |
           clang++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -I. \
             tests/test_gen12_pipeline.cpp \
             IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
             IntelXeMTLDriver/IntelXeGen12Isa.cpp \
+            IntelXeMTLDriver/IntelXeShaderIR.cpp \
             -o build/test_gen12_pipeline
           ./build/test_gen12_pipeline
+
+          clang++ -std=c++17 -O2 -Wall -Wextra -I. \
+            tests/test_ppgtt_4k.cpp \
+            IntelXeFramebuffer/IntelXePPGTT.cpp \
+            IntelXeFramebuffer/IntelXeMemoryManager.cpp \
+            IntelXeFramebuffer/IntelXeGGTT.cpp \
+            -o build/test_ppgtt_4k
+          ./build/test_ppgtt_4k
+
+          clang++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -I. \
+            tests/test_shader_compiler.cpp \
+            IntelXeMTLDriver/IntelXeShaderIR.cpp \
+            IntelXeMTLDriver/IntelXeGen12Isa.cpp \
+            IntelXeMTLDriver/IntelXeMslFrontend.cpp \
+            IntelXeMTLDriver/IntelXeAirBitcodeReader.cpp \
+            IntelXeMTLDriver/IntelXeShaderCompiler.cpp \
+            IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
+            -o build/test_shader_compiler
+          ./build/test_shader_compiler
+
+          clang++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -I. \
+            tests/test_air_bitcode.cpp \
+            IntelXeMTLDriver/IntelXeShaderIR.cpp \
+            IntelXeMTLDriver/IntelXeGen12Isa.cpp \
+            IntelXeMTLDriver/IntelXeMslFrontend.cpp \
+            IntelXeMTLDriver/IntelXeAirBitcodeReader.cpp \
+            IntelXeMTLDriver/IntelXeShaderCompiler.cpp \
+            IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
+            -o build/test_air_bitcode
+          ./build/test_air_bitcode
 
       - name: 8b. Build IntelXeTriangleApp (userspace GPU demo)
         if: success()
@@ -203,7 +234,7 @@ jobs:
           wc -l build/ioaccel2-symbols.txt
           head -n 60 build/ioaccel2-symbols.txt
 
-      - name: 8d. Build IntelXeMTLDriver.bundle (Stage J.1 Metal userspace plugin)
+      - name: 8d. Build IntelXeMTLDriver.bundle (Full Gen12 Metal userspace plugin)
         if: success()
         run: |
           mkdir -p build/IntelXeMTLDriver.bundle/Contents/MacOS
@@ -213,7 +244,10 @@ jobs:
             -I. \
             -bundle -fobjc-arc \
             -Wl,-undefined,dynamic_lookup \
+            IntelXeMTLDriver/IntelXeShaderIR.cpp \
             IntelXeMTLDriver/IntelXeGen12Isa.cpp \
+            IntelXeMTLDriver/IntelXeMslFrontend.cpp \
+            IntelXeMTLDriver/IntelXeAirBitcodeReader.cpp \
             IntelXeMTLDriver/IntelXeGen12Pipeline.cpp \
             IntelXeMTLDriver/IntelXeShaderCompiler.cpp \
             IntelXeMTLDriver/IntelXeMTLDevice.mm \

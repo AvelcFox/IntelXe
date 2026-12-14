@@ -70,13 +70,50 @@ target_compile_options(IntelXeFramebufferObj PRIVATE
 )
 
 
-# Host-side structural tests for Gen12 command encoding and RCS batch validation.
+# Host-side structural tests for Gen12 command encoding, 4-level PPGTT, MSL/AIR shader compiler, and validation.
 enable_testing()
 add_executable(test_gen12_pipeline
     tests/test_gen12_pipeline.cpp
     IntelXeMTLDriver/IntelXeGen12Pipeline.cpp
     IntelXeMTLDriver/IntelXeGen12Isa.cpp
+    IntelXeMTLDriver/IntelXeShaderIR.cpp
 )
 target_include_directories(test_gen12_pipeline PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(test_gen12_pipeline PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME gen12_pipeline_encoding COMMAND test_gen12_pipeline)
+
+add_executable(test_ppgtt_4k
+    tests/test_ppgtt_4k.cpp
+    IntelXeFramebuffer/IntelXePPGTT.cpp
+    IntelXeFramebuffer/IntelXeMemoryManager.cpp
+    IntelXeFramebuffer/IntelXeGGTT.cpp
+)
+target_include_directories(test_ppgtt_4k PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(test_ppgtt_4k PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ppgtt_4k_granularity COMMAND test_ppgtt_4k)
+
+add_executable(test_shader_compiler
+    tests/test_shader_compiler.cpp
+    IntelXeMTLDriver/IntelXeShaderIR.cpp
+    IntelXeMTLDriver/IntelXeGen12Isa.cpp
+    IntelXeMTLDriver/IntelXeMslFrontend.cpp
+    IntelXeMTLDriver/IntelXeAirBitcodeReader.cpp
+    IntelXeMTLDriver/IntelXeShaderCompiler.cpp
+    IntelXeMTLDriver/IntelXeGen12Pipeline.cpp
+)
+target_include_directories(test_shader_compiler PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(test_shader_compiler PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME shader_compiler_msl_isa COMMAND test_shader_compiler)
+
+add_executable(test_air_bitcode
+    tests/test_air_bitcode.cpp
+    IntelXeMTLDriver/IntelXeShaderIR.cpp
+    IntelXeMTLDriver/IntelXeGen12Isa.cpp
+    IntelXeMTLDriver/IntelXeMslFrontend.cpp
+    IntelXeMTLDriver/IntelXeAirBitcodeReader.cpp
+    IntelXeMTLDriver/IntelXeShaderCompiler.cpp
+    IntelXeMTLDriver/IntelXeGen12Pipeline.cpp
+)
+target_include_directories(test_air_bitcode PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(test_air_bitcode PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME air_bitcode_decoder COMMAND test_air_bitcode)
