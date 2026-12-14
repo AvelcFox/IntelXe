@@ -2,6 +2,7 @@
 #include "IntelXeRegisters.hpp"
 #ifdef KERNEL
 #include "IntelXeMMIO.hpp"
+#include <IOKit/IOLib.h>
 #endif
 
 namespace IntelXe {
@@ -79,6 +80,48 @@ PpsSnapshot IntelXePPS::read(const IntelXeMMIO &mmio) {
     const bool stOk  = mmio.read32(Regs::kPchPpStatus, st);
     const bool ctlOk = mmio.read32(Regs::kPchPpControl, ctl);
     return decode(stOk, st, ctlOk, ctl);
+}
+
+bool IntelXePPS::ensurePanelPowerOn(IntelXeMMIO &mmio) {
+    if (!mmio.isWritable()) {
+        return false;
+    }
+    uint32_t st = 0;
+    if (!mmio.read32(Regs::kPchPpStatus, st)) {
+        return false;
+    }
+    if ((st & (Regs::kPpOn | Regs::kPpReady)) == (Regs::kPpOn | Regs::kPpReady)) {
+        return true;
+    }
+
+    // Respect panel cycle delay before requesting power up.
+    for (uint32_t i = 0; i < 100U && (st & Regs::kPpCycleDelayActive) != 0U; ++i) {
+        IOSleep(5);
+        if (!mmio.read32(Regs::kPchPpStatus, st)) {
+            return false;
+        }
+    }
+
+    uint32_t ctl = 0;
+    if (!mmio.read32(Regs::kPchPpControl, ctl)) {
+        return false;
+    }
+    const uint32_t req = (ctl & 0xFFFFU) | Regs::kPpControlUnlockKey |
+                         Regs::kPpPanelPowerOn | Regs::kEdpForceVdd;
+    if (!mmio.write32(Regs::kPchPpControl, req)) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < 100U; ++i) {
+        IOSleep(5);
+        if (!mmio.read32(Regs::kPchPpStatus, st)) {
+            return false;
+        }
+        if ((st & (Regs::kPpOn | Regs::kPpReady)) == (Regs::kPpOn | Regs::kPpReady)) {
+            return true;
+        }
+    }
+    return false;
 }
 #endif
 

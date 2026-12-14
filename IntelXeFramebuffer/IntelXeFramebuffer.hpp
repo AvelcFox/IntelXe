@@ -43,6 +43,7 @@ public:
 
     // Connection, EDID & attributes
     IOItemCount getConnectionCount(void) override;
+    IOReturn setProperties(OSObject *properties) override;
     IOReturn getAttribute(IOSelect attribute, uintptr_t *value) override;
     IOReturn setAttribute(IOSelect attribute, uintptr_t value) override;
     IOReturn getAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
@@ -73,6 +74,8 @@ private:
     bool initHardwareCursor();
     void teardownHardwareCursor();
     void initBacklightState();
+    bool setBacklightDuty(uint32_t duty);
+    bool applyHardwareDisplayMode(const IntelXe::DisplayModeDesc &mode);
     void teardownVblTimer();
 
     IntelXePCI                       *fProvider = nullptr;
@@ -89,15 +92,20 @@ private:
     uint8_t                           fEdidBlock0[IntelXe::kEdidBlockSize] {};
     bool                              fHasEdid = false;
     UInt32                            fPowerState = 1;
+    uint32_t                          fNativeWidth  = 1920U;
+    uint32_t                          fNativeHeight = 1080U;
 
     // Stage F.2: VBL timer source (60 Hz)
     IOTimerEventSource               *fVblTimer = nullptr;
     uint64_t                          fVblCount = 0;
 
-    // Stage F.3: Hardware cursor (64x64 ARGB8888 in GGTT)
+    // Stage F.3: Hardware cursor (64x64 / 128x128 / 256x256 ARGB8888 in GGTT)
     uint32_t                          fCursorMemId      = 0;
     uint32_t                          fCursorGgttEntry  = 0;
     uint32_t                          fCursorGgttOffset = 0;
+    uint32_t                          fCursorPages      = 0;
+    uint32_t                          fCursorMaxDim     = 64U;
+    uint32_t                          fCursorCtlMode    = 0x27U;
     bool                              fHwCursorReady    = false;
     bool                              fCursorVisible    = false;
 

@@ -2,6 +2,7 @@
 #include "IntelXeRegisters.hpp"
 #ifdef KERNEL
 #include "IntelXeMMIO.hpp"
+#include <IOKit/IOLib.h>
 #endif
 
 namespace IntelXe {
@@ -62,6 +63,41 @@ PowerWellDomainState IntelXePowerWell::readDdiA(const IntelXeMMIO &mmio) {
         st = decodeIdx0(biosOk, biosVal, drvOk, drvVal);
     }
     return st;
+}
+
+bool IntelXePowerWell::requestAuxAndDdiPowerWells(IntelXeMMIO &mmio) {
+    if (!mmio.isWritable()) {
+        return false;
+    }
+    auto ensureIdx0 = [&mmio](uint32_t biosReg, uint32_t drvReg) -> bool {
+        uint32_t biosVal = 0;
+        uint32_t drvVal  = 0;
+        if (!mmio.read32(biosReg, biosVal) || !mmio.read32(drvReg, drvVal)) {
+            return false;
+        }
+        if (((biosVal | drvVal) & Regs::kPwrWellIdx0State) != 0U) {
+            return true;
+        }
+        if ((drvVal & Regs::kPwrWellIdx0Req) == 0U) {
+            if (!mmio.write32(drvReg, drvVal | Regs::kPwrWellIdx0Req)) {
+                return false;
+            }
+        }
+        for (uint32_t i = 0; i < 100U; ++i) {
+            if (!mmio.read32(drvReg, drvVal)) {
+                return false;
+            }
+            if ((drvVal & Regs::kPwrWellIdx0State) != 0U) {
+                return true;
+            }
+            IODelay(100);
+        }
+        return false;
+    };
+
+    const bool auxOk = ensureIdx0(Regs::kIclPwrWellCtlAux1, Regs::kIclPwrWellCtlAux2);
+    const bool ddiOk = ensureIdx0(Regs::kIclPwrWellCtlDdi1, Regs::kIclPwrWellCtlDdi2);
+    return auxOk && ddiOk;
 }
 #endif
 

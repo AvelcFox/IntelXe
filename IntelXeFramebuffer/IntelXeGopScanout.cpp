@@ -1,8 +1,10 @@
 #include "IntelXeGopScanout.hpp"
 #include "IntelXeRegisters.hpp"
 
+#include <string.h>
 #ifdef KERNEL
 #include <IOKit/IOLib.h>
+#include <IOKit/IODeviceMemory.h>
 #endif
 
 namespace IntelXe {
@@ -262,7 +264,8 @@ bool IntelXeGopScanout::activateDiagnosticScanout(IMmioAccessor &mmio,
                                                 IntelXeMemoryManager &memMgr,
                                                 IntelXeSurfaceManager &surfMgr,
                                                 uint32_t searchStartEntry,
-                                                uint32_t searchEndEntry) {
+                                                uint32_t searchEndEntry,
+                                                bool drawDiagPattern) {
     fSaved        = {};
     fResult       = {};
     fSurfaceId    = 0;
@@ -308,14 +311,89 @@ bool IntelXeGopScanout::activateDiagnosticScanout(IMmioAccessor &mmio,
         return false;
     }
 
-    // Fill diagnostic RGB/border/geometry pattern when CPU VA is available,
-    // and flush CPU cache lines to DRAM so the non-coherent Display Engine sees all pixels.
-    surfMgr.fillDiagnosticPattern(fSurfaceId);
+    // Fill diagnostic RGB/border/geometry pattern when requested, or seamlessly
+    // preserve the existing UEFI GOP frame (fallback: clean black) before switching PLANE_SURF_A.
+    const uint32_t pageCount = static_cast<uint32_t>(surf->layout.surfaceSizeBytes >> kGgttPageShift);
+    const uint32_t gopEntry  = (fSaved.planeSurfA & Regs::kPlaneSurfAddrMask) >> kGgttPageShift;
+    if (drawDiagPattern) {
+        surfMgr.fillDiagnosticPattern(fSurfaceId);
+    } else if (surf->cpuVirtAddr && surf->layout.surfaceSizeBytes > 0) {
+        bool copiedGop = false;
+#ifdef KERNEL
+        uint64_t firstPte = 0;
+        if (ggttBackend.readPte(gopEntry, firstPte)) {
+            const DecodedGgttPte firstDec = IntelXeGGTT::decodePte(firstPte);
+            if (firstDec.valid && firstDec.physAddr != 0) {
+                bool contiguous = true;
+                for (uint32_t i = 1; i < pageCount; ++i) {
+                    uint64_t pte = 0;
+                    if (!ggttBackend.readPte(gopEntry + i, pte)) {
+                        contiguous = false;
+                        break;
+                    }
+                    const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);
+                    if (!dec.valid || dec.physAddr != firstDec.physAddr + (static_cast<uint64_t>(i) << kGgttPageShift)) {
+                        contiguous = false;
+                        break;
+                    }
+                }
+                if (contiguous) {
+                    IODeviceMemory *gopMem = IODeviceMemory::withRange(
+                        static_cast<IOPhysicalAddress>(firstDec.physAddr),
+                        static_cast<IOPhysicalLength>(surf->layout.surfaceSizeBytes));
+                    if (gopMem) {
+                        IOMemoryMap *gopMap = gopMem->map(kIOMapInhibitCache | kIOMapReadOnly);
+                        if (gopMap && gopMap->getVirtualAddress() != 0) {
+                            memcpy(surf->cpuVirtAddr,
+                                   reinterpret_cast<const void *>(gopMap->getVirtualAddress()),
+                                   static_cast<size_t>(surf->layout.surfaceSizeBytes));
+                            copiedGop = true;
+                        }
+                        if (gopMap) {
+                            gopMap->release();
+                        }
+                        gopMem->release();
+                    }
+                } else {
+                    uint8_t *dstBytes = static_cast<uint8_t *>(surf->cpuVirtAddr);
+                    copiedGop = true;
+                    for (uint32_t i = 0; i < pageCount; ++i) {
+                        uint64_t pte = 0;
+                        const DecodedGgttPte dec = ggttBackend.readPte(gopEntry + i, pte)
+                            ? IntelXeGGTT::decodePte(pte) : DecodedGgttPte{};
+                        bool pageOk = false;
+                        if (dec.valid && dec.physAddr != 0) {
+                            IODeviceMemory *pageMem = IODeviceMemory::withRange(
+                                static_cast<IOPhysicalAddress>(dec.physAddr), kGgttPageSize);
+                            if (pageMem) {
+                                IOMemoryMap *pageMap = pageMem->map(kIOMapInhibitCache | kIOMapReadOnly);
+                                if (pageMap && pageMap->getVirtualAddress() != 0) {
+                                    memcpy(dstBytes + (static_cast<size_t>(i) << kGgttPageShift),
+                                           reinterpret_cast<const void *>(pageMap->getVirtualAddress()),
+                                           kGgttPageSize);
+                                    pageOk = true;
+                                }
+                                if (pageMap) {
+                                    pageMap->release();
+                                }
+                                pageMem->release();
+                            }
+                        }
+                        if (!pageOk) {
+                            bzero(dstBytes + (static_cast<size_t>(i) << kGgttPageShift), kGgttPageSize);
+                        }
+                    }
+                }
+            }
+        }
+#endif
+        if (!copiedGop) {
+            memset(surf->cpuVirtAddr, 0, static_cast<size_t>(surf->layout.surfaceSizeBytes));
+        }
+    }
     memMgr.flushCpuCache(surf->memoryObjectId);
 
     // 3. Scan GGTT for a verified free contiguous range (never assume free!)
-    const uint32_t pageCount = static_cast<uint32_t>(surf->layout.surfaceSizeBytes >> kGgttPageShift);
-    const uint32_t gopEntry  = (fSaved.planeSurfA & Regs::kPlaneSurfAddrMask) >> kGgttPageShift;
     uint32_t startEntry      = 0;
 
     ggttBackend.readPte(0x2000U, fResult.ggttSample2000);

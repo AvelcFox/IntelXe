@@ -67,11 +67,12 @@ public:
                                   uint32_t searchStartEntry, uint32_t searchEndEntry,
                                   uint32_t gopSurfEntry, uint32_t &outStartEntry);
 
-    // 3. Execute opt-in scanout switch (alloc -> pattern -> GGTT map & verify -> PLANE_SURF_A).
+    // 3. Execute scanout switch (alloc -> copy GOP or pattern -> GGTT map & verify -> PLANE_SURF_A).
     bool activateDiagnosticScanout(IMmioAccessor &mmio, IGgttBackend &ggttBackend,
                                    IntelXeMemoryManager &memMgr, IntelXeSurfaceManager &surfMgr,
                                    uint32_t searchStartEntry = kDefaultSearchStartEntry,
-                                   uint32_t searchEndEntry   = kDefaultSearchEndEntry);
+                                   uint32_t searchEndEntry   = kDefaultSearchEndEntry,
+                                   bool drawDiagPattern      = true);
 
     // 4. Restore original PLANE_SURF_A, verify restoration, and only then release GGTT/memory.
     bool restoreAndCleanup(IMmioAccessor &mmio, IGgttBackend &ggttBackend,

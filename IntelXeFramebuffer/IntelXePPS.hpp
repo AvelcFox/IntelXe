@@ -52,6 +52,7 @@ public:
                               bool controlOk, uint32_t ppControl);
 #ifdef KERNEL
     static PpsSnapshot read(const IntelXeMMIO &mmio);
+    static bool ensurePanelPowerOn(IntelXeMMIO &mmio);
 #endif
 };
 

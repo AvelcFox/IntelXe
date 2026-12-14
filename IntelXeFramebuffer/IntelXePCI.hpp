@@ -4,6 +4,7 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #include "../Shared/IntelXeTypes.hpp"
 #include "IntelXeMMIO.hpp"
+#include "IntelXeAUX.hpp"
 #include "IntelXeDisplayDiagnostics.hpp"
 #include "IntelXeGopScanout.hpp"
 #include "IntelXeCommandSubmit.hpp"
@@ -40,6 +41,7 @@ public:
         return fGopScanoutActive ? fGopSurfMgr.getSurface(fGopScanout.activeSurfaceId()) : nullptr;
     }
     IntelXe::IntelXeMMIO &mmio() { return fMmio; }
+    IntelXe::IAuxTransport *auxTransport() { return fAux.isHardwareActive() ? &fAux : nullptr; }
     IntelXe::IntelXeHardwareGgttBackend &hwGgtt() { return fHwGgtt; }
     IntelXe::IntelXeMemoryManager &gopMemMgr() { return fGopMemMgr; }
     IntelXe::IntelXeCommandSubmit &commandSubmit() { return fBcsCtx; }
@@ -52,6 +54,7 @@ public:
     bool mapUserSurfacePages(const uint64_t *physAddrs, uint32_t pageCount, uint32_t &outSlot, uint64_t &outGpuVa);
     bool unmapUserSurface(uint32_t slot);
     bool setScanoutVisible(bool showGpuSurface);
+    bool wakeDisplayIfNeeded();
     uint64_t completedGpuSubmits() const { return fBcsCtx.completedSubmits(); }
     uint64_t completedRcsSubmits() const { return fBcsCtx.completedRcsSubmits(); }
     uint64_t rcsStateHeapPpgttVa() const { return fBcsCtx.rcsStateHeapPpgttVa(); }
@@ -66,6 +69,7 @@ private:
     IntelXe::PciResourceInfo         fBar0 {};
     IntelXe::PciResourceInfo         fBar2 {};
     IntelXe::IntelXeMMIO             fMmio {};
+    IntelXe::IntelXeAUX              fAux {};
     IntelXe::DisplayEngineSnapshot     fDeSnap {};
     IntelXe::DisplayHardwareSnapshot   fHwSnap {};
     IntelXe::IntelXeHardwareGgttBackend fHwGgtt {};

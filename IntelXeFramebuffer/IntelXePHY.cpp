@@ -1,4 +1,5 @@
 #include "IntelXePHY.hpp"
+#include "IntelXeRegisters.hpp"
 
 namespace IntelXe {
 
@@ -62,6 +63,54 @@ bool IntelXePHY::prepareChannel(const DisplayHardwareSnapshot &hwSnap,
 
 void IntelXePHY::reset() {
     fState = {};
+}
+
+bool IntelXePHY::ensureEdpLinkActive(IMmioAccessor &mmio, IAuxTransport &aux,
+                                     const DisplayHardwareSnapshot &hwSnap) {
+    uint32_t ddiCtl = 0;
+    if (!mmio.read32(Regs::kDdiBufCtlA, ddiCtl)) {
+        return false;
+    }
+    if ((ddiCtl & Regs::kDdiBufCtlEnable) != 0U) {
+        return true; // Firmware / GOP link already active
+    }
+    if (!mmio.isWritable()) {
+        return false;
+    }
+
+    DpcdCapabilities dpcd {};
+    if (IntelXeDPCD::readCapabilities(aux, dpcd) != AuxStatus::Ok || !dpcd.valid) {
+        return false;
+    }
+
+    PhyChannelConfig phyCfg {};
+    phyCfg.phy       = PhyId::PhyA;
+    phyCfg.ddi       = DdiId::DdiA;
+    phyCfg.dpll      = DpllId::Dpll0;
+    phyCfg.linkRate  = dpcd.maxLinkRate;
+    phyCfg.laneCount = dpcd.maxLaneCount;
+    if (!checkPrerequisites(hwSnap, phyCfg)) {
+        return false;
+    }
+
+    LinkTrainingConfig ltCfg {};
+    ltCfg.linkRate        = dpcd.maxLinkRate;
+    ltCfg.laneCount       = dpcd.maxLaneCount;
+    ltCfg.enhancedFraming = dpcd.enhancedFraming;
+    ltCfg.tps3Supported   = dpcd.tps3Supported;
+    if (!IntelXeLinkTraining::validateConfig(ltCfg, dpcd)) {
+        return false;
+    }
+
+    if (!mmio.write32(Regs::kDdiBufCtlA, ddiCtl | Regs::kDdiBufCtlEnable)) {
+        return false;
+    }
+    const LinkTrainingResult ltRes = IntelXeLinkTraining::run(aux, ltCfg);
+    if (ltRes.state != LinkTrainingState::Trained) {
+        (void)mmio.write32(Regs::kDdiBufCtlA, ddiCtl);
+        return false;
+    }
+    return true;
 }
 
 } // namespace IntelXe

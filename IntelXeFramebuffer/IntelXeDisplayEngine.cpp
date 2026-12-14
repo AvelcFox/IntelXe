@@ -122,6 +122,14 @@ bool IntelXeDisplayEngine::configureFromProbedSnapshot() {
     return true;
 }
 
+void IntelXeDisplayEngine::addScaledLaptopModes() {
+    const DisplayModeDesc *def = fModes.defaultMode();
+    if (!def || def->width == 0U || def->height == 0U) {
+        return;
+    }
+    fModes.addScaledLaptopModes(def->width, def->height, def->refresh16_16);
+}
+
 bool IntelXeDisplayEngine::selectMode(uint32_t modeId) {
     const DisplayModeDesc *m = fModes.findById(modeId);
     if (!m) {

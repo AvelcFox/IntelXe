@@ -92,13 +92,19 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         return kIOReturnError;
     }
 
-    // Attempt EDID via backend; if AUX is disabled, synthesize a valid 1920x1080@60Hz eDP EDID 1.3
-    // (148.50 MHz pixel clock, 344x193 mm 15.6" panel) so WindowServer sees real 60 Hz timings.
-    const IntelXe::AuxStatus auxSt = fSoftBackend.readEdidBlock(0, fEdidBlock0);
+    // Attempt live EDID over DDI_AUX_A; if AUX is disabled or fails, synthesize a valid
+    // 1920x1080@60Hz eDP EDID 1.4 so WindowServer sees real 60 Hz timings.
+    IntelXe::AuxStatus auxSt = IntelXe::AuxStatus::Disabled;
+    IntelXe::IAuxTransport *liveAux = fProvider->auxTransport();
+    if (liveAux) {
+        auxSt = IntelXe::IntelXeDisplayEngine::readEdidBlockOverAux(*liveAux, 0, fEdidBlock0);
+    }
     if (auxSt == IntelXe::AuxStatus::Ok &&
         fEngine.configureFromEdid(fEdidBlock0, sizeof(fEdidBlock0))) {
         fHasEdid = true;
-        XE_FB_LOG("enableController(): Configured mode table from live EDID");
+        setProperty("IODisplayEDID", fEdidBlock0, sizeof(fEdidBlock0));
+        setProperty("IntelXeFB-EdidSource", "LiveAUX");
+        XE_FB_LOG("enableController(): Configured mode table from live eDP EDID");
     } else {
         static constexpr uint8_t kSyntheticEdid1080p60[128] = {
             0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, // Header
@@ -133,7 +139,9 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         if (fEngine.configureFromEdid(fEdidBlock0, sizeof(fEdidBlock0))) {
             fHasEdid = true;
             setProperty("IODisplayEDID", fEdidBlock0, sizeof(fEdidBlock0));
-            XE_FB_LOG("enableController(): Configured 1920x1080@60Hz from synthetic eDP EDID");
+            setProperty("IntelXeFB-EdidSource", "SyntheticFallback");
+            XE_FB_LOG("enableController(): Configured 1920x1080@60Hz from synthetic eDP EDID (AUX=%u)",
+                      static_cast<unsigned>(auxSt));
         } else {
             fHasEdid = false;
             if (!fEngine.configureFromProbedSnapshot()) {
@@ -146,11 +154,15 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         }
     }
 
+    fEngine.addScaledLaptopModes();
+
     const IntelXe::DisplayModeDesc *active = fEngine.activeMode();
     if (!active) {
         fSoftBackend.shutdown();
         return kIOReturnError;
     }
+    fNativeWidth  = active->width;
+    fNativeHeight = active->height;
 
     if (!fSoftBackend.configureMode(*active)) {
         XE_FB_LOG("enableController(): Software framebuffer allocation failed");
@@ -371,11 +383,61 @@ IOReturn IntelXeFramebuffer::setDisplayMode(IODisplayModeID displayMode, IOIndex
     if (!m) {
         return kIOReturnBadArgument;
     }
+    if (fUseGopScanoutBacking && !applyHardwareDisplayMode(*m)) {
+        return kIOReturnDeviceError;
+    }
     if (!fSoftBackend.configureMode(*m)) {
         return kIOReturnNoMemory;
     }
     fEngine.selectMode(m->modeId);
+    setProperty("IntelXeFB-Width", m->width, 32);
+    setProperty("IntelXeFB-Height", m->height, 32);
+    setProperty("IntelXeFB-BytesPerRow", m->bytesPerRow, 32);
     return kIOReturnSuccess;
+}
+
+bool IntelXeFramebuffer::applyHardwareDisplayMode(const IntelXe::DisplayModeDesc &mode) {
+    if (!fProvider || !fProvider->mmio().isWritable() ||
+        mode.width == 0U || mode.height == 0U ||
+        mode.width > fNativeWidth || mode.height > fNativeHeight) {
+        return false;
+    }
+    const uint64_t ggttOff = fProvider->gopScanoutGgttOffset();
+    if (ggttOff == IntelXe::kInvalidGgttOffset) {
+        return false;
+    }
+
+    auto &mmio = fProvider->mmio();
+    const uint32_t strideUnits = (mode.bytesPerRow / 64U) & IntelXe::Regs::kPlaneStrideMask;
+    const uint32_t planeSize   = ((mode.height - 1U) << 16) | (mode.width - 1U);
+    const uint32_t pipeSrcSz   = ((mode.width - 1U) << 16) | (mode.height - 1U);
+
+    bool ok = mmio.write32(IntelXe::Regs::kPlaneStrideA, strideUnits) &&
+              mmio.write32(IntelXe::Regs::kPlaneSizeA, planeSize) &&
+              mmio.write32(IntelXe::Regs::kPipeSrcSzA, pipeSrcSz);
+    if (!ok) {
+        return false;
+    }
+
+    if (mode.width == fNativeWidth && mode.height == fNativeHeight) {
+        ok = mmio.write32(IntelXe::Regs::kPsCtl1A, 0U);
+    } else {
+        const uint32_t winSz = (fNativeWidth << 16) | fNativeHeight;
+        const uint32_t psCtl = IntelXe::Regs::kPsCtlScalerEn |
+                               IntelXe::Regs::kPsCtlBindingPipe |
+                               IntelXe::Regs::kPsCtlFilterMedium;
+        ok = mmio.write32(IntelXe::Regs::kPsWinPos1A, 0U) &&
+             mmio.write32(IntelXe::Regs::kPsWinSz1A, winSz) &&
+             mmio.write32(IntelXe::Regs::kPsCtl1A, psCtl);
+    }
+    if (!ok) {
+        return false;
+    }
+
+    const uint32_t activeOff = fProvider->commandSubmit().isInitialized()
+        ? fProvider->commandSubmit().activeScanoutGgttOffset()
+        : static_cast<uint32_t>(ggttOff);
+    return mmio.write32(IntelXe::Regs::kPlaneSurfA, activeOff & IntelXe::Regs::kPlaneSurfAddrMask);
 }
 
 IOReturn IntelXeFramebuffer::getTimingInfoForDisplayMode(IODisplayModeID displayMode,
@@ -410,6 +472,23 @@ IOItemCount IntelXeFramebuffer::getConnectionCount(void) {
     return 1;
 }
 
+IOReturn IntelXeFramebuffer::setProperties(OSObject *properties) {
+    auto *dict = OSDynamicCast(OSDictionary, properties);
+    if (dict && fBacklightReady && fPwmFreq > 0U) {
+        if (auto *num = OSDynamicCast(OSNumber, dict->getObject("brightness"))) {
+            const uint32_t val = num->unsigned32BitValue();
+            // Accept either raw duty (0..fPwmFreq) or normalized 0..1024
+            const uint32_t duty = (val <= 1024U && fPwmFreq > 1024U)
+                ? static_cast<uint32_t>((static_cast<uint64_t>(val) * fPwmFreq) / 1024ULL)
+                : val;
+            if (setBacklightDuty(duty)) {
+                return kIOReturnSuccess;
+            }
+        }
+    }
+    return IOFramebuffer::setProperties(properties);
+}
+
 IOReturn IntelXeFramebuffer::getAttribute(IOSelect attribute, uintptr_t *value) {
     if (!value) {
         return kIOReturnBadArgument;
@@ -421,12 +500,19 @@ IOReturn IntelXeFramebuffer::getAttribute(IOSelect attribute, uintptr_t *value) 
         case kIOPowerAttribute:
             *value = fPowerState;
             return kIOReturnSuccess;
+        case 'bklt':
+            *value = fBacklightReady ? fSavedPwmDuty : 0U;
+            return fBacklightReady ? kIOReturnSuccess : kIOReturnUnsupported;
         default:
             return IOFramebuffer::getAttribute(attribute, value);
     }
 }
 
 IOReturn IntelXeFramebuffer::setAttribute(IOSelect attribute, uintptr_t value) {
+    if (attribute == 'bklt') {
+        return setBacklightDuty(static_cast<uint32_t>(value))
+            ? kIOReturnSuccess : kIOReturnUnsupported;
+    }
     if (attribute == kIOPowerAttribute) {
         const UInt32 newState = static_cast<UInt32>(value);
         if (newState == 0 && fPowerState != 0) {
@@ -440,6 +526,7 @@ IOReturn IntelXeFramebuffer::setAttribute(IOSelect attribute, uintptr_t value) {
                     if (fProvider->mmio().read32(IntelXe::Regs::kBxtBlcPwmDuty1, curDuty)) {
                         fSavedPwmDuty = curDuty;
                     }
+                    (void)fProvider->mmio().write32(IntelXe::Regs::kBxtBlcPwmDuty1, 0U);
                 }
                 if (fHwCursorReady) {
                     fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, IntelXe::Regs::kCurCtlModeDisable);
@@ -448,12 +535,18 @@ IOReturn IntelXeFramebuffer::setAttribute(IOSelect attribute, uintptr_t value) {
             }
         } else if (newState != 0 && fPowerState == 0) {
             if (fProvider && fProvider->mmio().isWritable()) {
+                (void)fProvider->wakeDisplayIfNeeded();
                 if (fUseGopScanoutBacking) {
-                    const uint64_t ggttOff = fProvider->gopScanoutGgttOffset();
-                    if (ggttOff != IntelXe::kInvalidGgttOffset) {
-                        fProvider->mmio().write32(
-                            IntelXe::Regs::kPlaneSurfA,
-                            static_cast<uint32_t>(ggttOff) & IntelXe::Regs::kPlaneSurfAddrMask);
+                    const auto *curMode = fEngine.activeMode();
+                    if (curMode) {
+                        (void)applyHardwareDisplayMode(*curMode);
+                    } else {
+                        const uint64_t ggttOff = fProvider->gopScanoutGgttOffset();
+                        if (ggttOff != IntelXe::kInvalidGgttOffset) {
+                            fProvider->mmio().write32(
+                                IntelXe::Regs::kPlaneSurfA,
+                                static_cast<uint32_t>(ggttOff) & IntelXe::Regs::kPlaneSurfAddrMask);
+                        }
                     }
                 }
                 if (fBacklightReady && fSavedPwmDuty > 0) {
@@ -486,6 +579,20 @@ IOReturn IntelXeFramebuffer::getAttributeForConnection(IOIndex connectIndex, IOS
         *value = fControllerEnabled ? 1U : 0U;
         return kIOReturnSuccess;
     }
+    if (attribute == kConnectionPower) {
+        if (!value) {
+            return kIOReturnBadArgument;
+        }
+        *value = fPowerState;
+        return kIOReturnSuccess;
+    }
+    if (attribute == 'bklt') {
+        if (!value) {
+            return kIOReturnBadArgument;
+        }
+        *value = fBacklightReady ? fSavedPwmDuty : 0U;
+        return fBacklightReady ? kIOReturnSuccess : kIOReturnUnsupported;
+    }
     return IOFramebuffer::getAttributeForConnection(connectIndex, attribute, value);
 }
 
@@ -493,6 +600,13 @@ IOReturn IntelXeFramebuffer::setAttributeForConnection(IOIndex connectIndex, IOS
                                                        uintptr_t value) {
     if (connectIndex != 0) {
         return kIOReturnBadArgument;
+    }
+    if (attribute == kConnectionPower) {
+        return setAttribute(kIOPowerAttribute, value);
+    }
+    if (attribute == 'bklt') {
+        return setBacklightDuty(static_cast<uint32_t>(value))
+            ? kIOReturnSuccess : kIOReturnUnsupported;
     }
     return IOFramebuffer::setAttributeForConnection(connectIndex, attribute, value);
 }
@@ -605,8 +719,23 @@ void IntelXeFramebuffer::handleVblTick() {
     if (fVblIrq.proc) {
         fVblIrq.proc(fVblIrq.target, fVblIrq.ref);
     }
+    uint32_t nextTimeoutUs = 16667U;
+    if (fProvider && fProvider->mmio().isMapped()) {
+        uint32_t dsl = 0;
+        if (fProvider->mmio().read32(IntelXe::Regs::kPipeDslA, dsl)) {
+            const uint32_t scanline = dsl & 0x1FFFU;
+            // Align next VBL tick toward vertical blanking (~line 1080 of 1125)
+            if (scanline < fNativeHeight && fNativeHeight > 0U) {
+                const uint32_t remaining = fNativeHeight - scanline;
+                const uint32_t estUs = (remaining * 16667U) / (fNativeHeight + 45U);
+                if (estUs >= 2000U && estUs <= 16667U) {
+                    nextTimeoutUs = estUs;
+                }
+            }
+        }
+    }
     if (fVblTimer && fVblIrq.enabled && !fStopped) {
-        fVblTimer->setTimeoutUS(16667U);
+        fVblTimer->setTimeoutUS(nextTimeoutUs);
     }
 }
 
@@ -640,15 +769,21 @@ void IntelXeFramebuffer::initBacklightState() {
     }
 }
 
-bool IntelXeFramebuffer::initHardwareCursor() {
-    if (!fProvider || !fProvider->isGopScanoutActive() || !fProvider->mmio().isWritable()) {
+bool IntelXeFramebuffer::setBacklightDuty(uint32_t duty) {
+    if (!fBacklightReady || !fProvider || !fProvider->mmio().isWritable() || fPwmFreq == 0U) {
         return false;
     }
-    static constexpr uint32_t kCursorBytes = 64U * 64U * 4U; // 16 KB = 4 pages
-    static constexpr uint32_t kCursorPages = 4U;
+    const uint32_t clamped = (duty > fPwmFreq) ? fPwmFreq : duty;
+    if (!fProvider->mmio().write32(IntelXe::Regs::kBxtBlcPwmDuty1, clamped)) {
+        return false;
+    }
+    fSavedPwmDuty = clamped;
+    setProperty("IntelXeFB-BacklightDuty", fSavedPwmDuty, 32);
+    return true;
+}
 
-    const uint32_t baseEntry = (fProvider->gopScanoutStartEntry() + fProvider->gopScanoutPageCount() + 3U) & ~3U;
-    if (baseEntry == 0 || (baseEntry + kCursorPages) > 0x10000U) {
+bool IntelXeFramebuffer::initHardwareCursor() {
+    if (!fProvider || !fProvider->isGopScanoutActive() || !fProvider->mmio().isWritable()) {
         return false;
     }
 
@@ -658,13 +793,40 @@ bool IntelXeFramebuffer::initHardwareCursor() {
         return false;
     }
 
-    // Do not overwrite any existing GGTT entry, and do not treat read failures as free.
-    for (uint32_t i = 0; i < kCursorPages; ++i) {
-        uint64_t existingPte = 0;
-        if (!hwGgtt.readPte(baseEntry + i, existingPte) || existingPte != 0ULL) {
-            return false;
+    const uint32_t baseEntry = (fProvider->gopScanoutStartEntry() + fProvider->gopScanoutPageCount() + 3U) & ~3U;
+    if (baseEntry == 0) {
+        return false;
+    }
+
+    // Try 256x256 (64 pages = 256 KB), then 128x128 (16 pages), then 64x64 (4 pages)
+    static constexpr uint32_t kTryDims[3]  = { 256U, 128U, 64U };
+    static constexpr uint32_t kTryPages[3] = { 64U,  16U,  4U  };
+
+    uint32_t chosenDim = 0;
+    uint32_t kCursorPages = 0;
+    for (uint32_t idx = 0; idx < 3U; ++idx) {
+        const uint32_t pages = kTryPages[idx];
+        if ((baseEntry + pages) > 0x10000U) {
+            continue;
+        }
+        bool rangeFree = true;
+        for (uint32_t i = 0; i < pages; ++i) {
+            uint64_t existingPte = 0;
+            if (!hwGgtt.readPte(baseEntry + i, existingPte) || existingPte != 0ULL) {
+                rangeFree = false;
+                break;
+            }
+        }
+        if (rangeFree) {
+            chosenDim = kTryDims[idx];
+            kCursorPages = pages;
+            break;
         }
     }
+    if (kCursorPages == 0) {
+        return false;
+    }
+    const uint32_t kCursorBytes = kCursorPages * IntelXe::kGgttPageSize;
 
     uint32_t memId = 0;
     if (!memMgr.allocate(kCursorBytes, IntelXe::kGgttPageSize,
@@ -719,12 +881,16 @@ bool IntelXeFramebuffer::initHardwareCursor() {
     fCursorMemId      = memId;
     fCursorGgttEntry  = baseEntry;
     fCursorGgttOffset = baseEntry << IntelXe::kGgttPageShift;
+    fCursorPages      = kCursorPages;
+    fCursorMaxDim     = chosenDim;
+    fCursorCtlMode    = IntelXe::Regs::kCurCtlMode64x64Argb;
     fHwCursorReady    = true;
     fCursorVisible    = false;
 
     setProperty("IntelXeFB-HwCursorReady", kOSBooleanTrue);
+    setProperty("IntelXeFB-CursorMaxDim", fCursorMaxDim, 32);
     setProperty("IntelXeFB-CursorGgttOffset", static_cast<uint64_t>(fCursorGgttOffset), 64);
-    XE_FB_LOG("Hardware cursor ready: GGTT=0x%08x", fCursorGgttOffset);
+    XE_FB_LOG("Hardware cursor ready: maxDim=%ux%u GGTT=0x%08x", fCursorMaxDim, fCursorMaxDim, fCursorGgttOffset);
     return true;
 }
 
@@ -743,11 +909,11 @@ void IntelXeFramebuffer::teardownHardwareCursor() {
                     ((ctl & 0x3FU) == IntelXe::Regs::kCurCtlModeDisable);
     }
 
-    if (cleanupOk && fCursorGgttEntry != 0) {
+    if (cleanupOk && fCursorGgttEntry != 0 && fCursorPages > 0U) {
         auto &ggtt = fProvider->hwGgtt();
         cleanupOk = ggtt.isWritable();
         if (cleanupOk) {
-            for (uint32_t i = 0; i < 4U; ++i) {
+            for (uint32_t i = 0; i < fCursorPages; ++i) {
                 if (!ggtt.writePte(fCursorGgttEntry + i, 0ULL)) {
                     cleanupOk = false;
                 }
@@ -770,6 +936,9 @@ void IntelXeFramebuffer::teardownHardwareCursor() {
     fCursorMemId      = 0;
     fCursorGgttEntry  = 0;
     fCursorGgttOffset = 0;
+    fCursorPages      = 0;
+    fCursorMaxDim     = 64U;
+    fCursorCtlMode    = IntelXe::Regs::kCurCtlMode64x64Argb;
     fHwCursorReady    = false;
     fCursorVisible    = false;
 }
@@ -783,30 +952,51 @@ IOReturn IntelXeFramebuffer::setCursorImage(void *cursorImage) {
         return kIOReturnNotReady;
     }
 
-    IOHardwareCursorDescriptor desc {};
-    desc.majorVersion              = kHardwareCursorDescriptorMajorVersion;
-    desc.minorVersion              = kHardwareCursorDescriptorMinorVersion;
-    desc.height                    = 64U;
-    desc.width                     = 64U;
-    desc.bitDepth                  = 32U;
-    desc.maskBitDepth              = 0U;
-    desc.numColors                 = 0U;
-    desc.colorEncodings            = nullptr;
-    desc.flags                     = 0U;
-    desc.supportedSpecialEncodings = 0U;
+    static constexpr uint32_t kTryDims[3] = { 256U, 128U, 64U };
+    static constexpr uint32_t kTryModes[3] = {
+        IntelXe::Regs::kCurCtlMode256x256Argb,
+        IntelXe::Regs::kCurCtlMode128x128Argb,
+        IntelXe::Regs::kCurCtlMode64x64Argb,
+    };
 
-    IOHardwareCursorInfo info {};
-    info.majorVersion       = kHardwareCursorInfoMajorVersion;
-    info.minorVersion       = kHardwareCursorInfoMinorVersion;
-    info.hardwareCursorData = static_cast<UInt8 *>(obj->cpuVirtAddr);
+    bool converted = false;
+    uint32_t matchedMode = IntelXe::Regs::kCurCtlMode64x64Argb;
+    for (uint32_t idx = 0; idx < 3U; ++idx) {
+        if (kTryDims[idx] > fCursorMaxDim) {
+            continue;
+        }
+        IOHardwareCursorDescriptor desc {};
+        desc.majorVersion              = kHardwareCursorDescriptorMajorVersion;
+        desc.minorVersion              = kHardwareCursorDescriptorMinorVersion;
+        desc.height                    = kTryDims[idx];
+        desc.width                     = kTryDims[idx];
+        desc.bitDepth                  = 32U;
+        desc.maskBitDepth              = 0U;
+        desc.numColors                 = 0U;
+        desc.colorEncodings            = nullptr;
+        desc.flags                     = 0U;
+        desc.supportedSpecialEncodings = 0U;
 
-    bzero(obj->cpuVirtAddr, static_cast<size_t>(obj->sizeBytes));
-    if (!convertCursorImage(cursorImage, &desc, &info)) {
+        IOHardwareCursorInfo info {};
+        info.majorVersion       = kHardwareCursorInfoMajorVersion;
+        info.minorVersion       = kHardwareCursorInfoMinorVersion;
+        info.hardwareCursorData = static_cast<UInt8 *>(obj->cpuVirtAddr);
+
+        bzero(obj->cpuVirtAddr, static_cast<size_t>(obj->sizeBytes));
+        if (convertCursorImage(cursorImage, &desc, &info)) {
+            converted = true;
+            matchedMode = kTryModes[idx];
+            break;
+        }
+    }
+    if (!converted) {
         return kIOReturnUnsupported;
     }
+    fCursorCtlMode = matchedMode;
 
     fProvider->gopMemMgr().flushCpuCache(fCursorMemId);
     if (fCursorVisible && fProvider->mmio().isWritable()) {
+        fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, fCursorCtlMode);
         fProvider->mmio().write32(IntelXe::Regs::kCurBaseA, fCursorGgttOffset);
     }
     return kIOReturnSuccess;
@@ -852,8 +1042,7 @@ IOReturn IntelXeFramebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
     if (!fProvider->mmio().write32(IntelXe::Regs::kCurPosA, pos)) {
         return kIOReturnError;
     }
-    if (!fProvider->mmio().write32(IntelXe::Regs::kCurCtlA,
-                                   IntelXe::Regs::kCurCtlMode64x64Argb)) {
+    if (!fProvider->mmio().write32(IntelXe::Regs::kCurCtlA, fCursorCtlMode)) {
         return kIOReturnError;
     }
     // Once CUR_CTL is enabled, teardown must assume hardware may reference the buffer.

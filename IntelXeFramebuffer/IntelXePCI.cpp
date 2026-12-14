@@ -3,6 +3,9 @@
 #include "IntelXeFramebuffer.hpp"
 #endif
 #include "IntelXeDisplayDiagnostics.hpp"
+#include "IntelXePowerWell.hpp"
+#include "IntelXePPS.hpp"
+#include "IntelXePHY.hpp"
 #include "IntelXeGT.hpp"
 #include "IntelXeCommandSubmit.hpp"
 #include "IntelXeRegisters.hpp"
@@ -167,15 +170,38 @@ bool IntelXePCI::start(IOService *provider) {
     setProperty("IOUserClientClass", "IntelXeUserClient");
     registerService();
 
-    // Opt-in First Hardware Scanout using active UEFI GOP pipeline (-intelxe_hw_scanout=1 or -intelxe_hw_scanout)
+    // Hardware activation policy:
+    // - IntelXeDiag.kext (INTELXE_DIAG_ONLY): strictly read-only unless -intelxe_hw_scanout=1.
+    // - IntelXeFramebuffer.kext: hardware scanout & GPU acceleration enabled by default,
+    //   unless emergency read-only override -intelxe_ro is active.
+    char roBuf[16] = {};
+    const bool forceReadOnly = PE_parse_boot_argn(IntelXe::kBootArgReadOnly, roBuf, sizeof(roBuf));
+    char noFbBuf[16] = {};
+    const bool noFbMode = PE_parse_boot_argn(IntelXe::kBootArgNoFb, noFbBuf, sizeof(noFbBuf));
+    char diagPatBuf[16] = {};
+    const bool wantDiagPattern = PE_parse_boot_argn(IntelXe::kBootArgDiagPattern, diagPatBuf, sizeof(diagPatBuf));
+
     int hwScanoutOptIn = 0;
     const bool hasOptIn = PE_parse_boot_argn(IntelXe::kBootArgHwScanout,
                                              &hwScanoutOptIn, sizeof(hwScanoutOptIn));
-    if (hasOptIn && hwScanoutOptIn == 1) {
-        XE_LOG("Opt-in %s active: preparing GOP-preserving diagnostic scanout",
-               IntelXe::kBootArgHwScanout);
+#ifdef INTELXE_DIAG_ONLY
+    const bool activateHw = !forceReadOnly && hasOptIn && hwScanoutOptIn == 1;
+#else
+    (void)hasOptIn;
+    (void)hwScanoutOptIn;
+    const bool activateHw = !forceReadOnly;
+#endif
+    setProperty("IntelXe-ReadOnlyMode", forceReadOnly);
+
+    if (activateHw) {
+        XE_LOG("Hardware path active: preparing GOP-preserving scanout and GT engines");
         fMmio.setHardwareWritesEnabled(true);
         if (fMmio.enableWritableBar0(fPciDevice)) {
+            const bool auxPrereqs = fHwSnap.auxPowerWell.anyActive && fHwSnap.pps.panelPowerOn;
+            fAux.attachMmio(&fMmio);
+            fAux.setHardwareEnabled(true);
+            fAux.setPrerequisitesVerified(auxPrereqs);
+
             fHwGgtt.attachMmio(&fMmio);
             fHwGgtt.setHardwareEnabled(true);
             if (fGopGgtt.initialize(IntelXe::kGgttMaxApertureBytes,
@@ -183,8 +209,16 @@ bool IntelXePCI::start(IOService *provider) {
                                     IntelXe::kExpectedGmadrSize, &fHwGgtt) &&
                 fGopMemMgr.initialize(IntelXe::kDefaultGraphicsBudgetBytes, &fGopGgtt) &&
                 fGopSurfMgr.initialize(&fGopMemMgr)) {
+#ifdef INTELXE_DIAG_ONLY
+                const bool drawPattern = true;
+#else
+                const bool drawPattern = wantDiagPattern || noFbMode;
+#endif
                 fGopScanoutActive = fGopScanout.activateDiagnosticScanout(
-                    fMmio, fHwGgtt, fGopMemMgr, fGopSurfMgr);
+                    fMmio, fHwGgtt, fGopMemMgr, fGopSurfMgr,
+                    IntelXe::IntelXeGopScanout::kDefaultSearchStartEntry,
+                    IntelXe::IntelXeGopScanout::kDefaultSearchEndEntry,
+                    drawPattern);
                 const auto &res = fGopScanout.result();
                 if (!fGopScanoutActive && fGopScanout.activeSurfaceId() != 0 && !res.resourcesFreed) {
                     XE_LOG("WARNING: GOP restore was not confirmed after failed activation; pinning scanout backing memory");
@@ -295,9 +329,20 @@ bool IntelXePCI::start(IOService *provider) {
                 XE_LOG("Stage G GT probe: Forcewake failed");
             }
             if (fGopScanoutActive) {
+#ifdef INTELXE_DIAG_ONLY
                 IOSleep(3000);
                 setScanoutVisible(false);
                 XE_LOG("Diagnostic test pattern auto-restored to macOS desktop after 3s");
+#else
+                if (noFbMode && wantDiagPattern) {
+                    IOSleep(3000);
+                    setScanoutVisible(false);
+                    XE_LOG("Diagnostic test pattern (-intelxe_nofb) auto-restored to GOP after 3s");
+                } else {
+                    XE_LOG("Seamless GOP-to-Framebuffer scanout active at GGTT 0x%llx",
+                           static_cast<unsigned long long>(fGopScanout.result().newGgttOffset));
+                }
+#endif
             } else {
                 // Initialization can fail after one or more managers have already
                 // become live. No scanout is active, so release them now while the
@@ -318,8 +363,31 @@ bool IntelXePCI::start(IOService *provider) {
     publishFramebufferChild();
 #endif
 
-    XE_LOG("AUX transport: Disabled");
+    XE_LOG("AUX transport: %s", fAux.isHardwareActive() ? "Enabled" : "Disabled");
     XE_LOG("start() completed successfully (diagnostics ready)");
+    return true;
+}
+
+bool IntelXePCI::wakeDisplayIfNeeded() {
+    if (!fMmio.isWritable()) {
+        return false;
+    }
+    if (!IntelXe::IntelXePowerWell::requestAuxAndDdiPowerWells(fMmio)) {
+        XE_LOG("wakeDisplayIfNeeded: PowerWell request failed");
+        return false;
+    }
+    if (!IntelXe::IntelXePPS::ensurePanelPowerOn(fMmio)) {
+        XE_LOG("wakeDisplayIfNeeded: PPS panel power-on failed");
+        return false;
+    }
+    fAux.attachMmio(&fMmio);
+    fAux.setHardwareEnabled(true);
+    fAux.setPrerequisitesVerified(true);
+    fHwSnap = IntelXe::IntelXeDisplayDiagnostics::capture(fMmio);
+    if (!IntelXe::IntelXePHY::ensureEdpLinkActive(fMmio, fAux, fHwSnap)) {
+        XE_LOG("wakeDisplayIfNeeded: eDP link training / DDI enable failed");
+        return false;
+    }
     return true;
 }
 
@@ -426,6 +494,9 @@ void IntelXePCI::stop(IOService *provider) {
         }
         fGopScanoutActive = false;
     }
+    fAux.setHardwareEnabled(false);
+    fAux.setPrerequisitesVerified(false);
+    fAux.attachMmio(nullptr);
     fHwGgtt.setHardwareEnabled(false);
     fMmio.setHardwareWritesEnabled(false);
 #ifndef INTELXE_DIAG_ONLY

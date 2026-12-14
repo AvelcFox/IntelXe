@@ -63,6 +63,29 @@ bool DisplayModeTable::addMode(uint32_t width, uint32_t height, uint32_t refresh
     return true;
 }
 
+void DisplayModeTable::addScaledLaptopModes(uint32_t nativeWidth, uint32_t nativeHeight,
+                                            uint32_t refresh16_16) {
+    struct ScaledPreset {
+        uint32_t w;
+        uint32_t h;
+    };
+    static constexpr ScaledPreset kPresets[] = {
+        {1680U, 945U},
+        {1600U, 900U},
+        {1440U, 810U},
+        {1366U, 768U},
+        {1280U, 720U},
+        {960U,  540U},
+    };
+    const uint32_t hz = (refresh16_16 != 0U) ? refresh16_16 : kDefaultRefresh16_16;
+    for (const auto &p : kPresets) {
+        if (p.w <= nativeWidth && p.h <= nativeHeight &&
+            !(p.w == nativeWidth && p.h == nativeHeight)) {
+            (void)addMode(p.w, p.h, hz, false, false, nullptr);
+        }
+    }
+}
+
 bool DisplayModeTable::buildFromEdid(const EdidInfo &edid) {
     clear();
     if (!edid.valid || edid.timingCount == 0) {

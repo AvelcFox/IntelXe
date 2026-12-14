@@ -42,6 +42,7 @@ public:
     bool buildFromHardwareSnapshot(const DisplayEngineSnapshot &snap);
     bool addMode(uint32_t width, uint32_t height, uint32_t refresh16_16,
                  bool isNative, bool isDefault, const EdidDetailedTiming *timing = nullptr);
+    void addScaledLaptopModes(uint32_t nativeWidth, uint32_t nativeHeight, uint32_t refresh16_16);
 
     size_t count() const { return fCount; }
     const DisplayModeDesc *at(size_t idx) const;

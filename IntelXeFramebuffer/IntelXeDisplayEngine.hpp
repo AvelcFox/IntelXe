@@ -42,6 +42,7 @@ public:
 
     bool configureFromEdid(const uint8_t *edidBytes, size_t edidLen);
     bool configureFromProbedSnapshot();
+    void addScaledLaptopModes();
     bool selectMode(uint32_t modeId);
 
     PipelineState state() const { return fState; }

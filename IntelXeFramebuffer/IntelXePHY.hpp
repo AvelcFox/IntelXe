@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "IntelXeDisplayTopology.hpp"
 #include "IntelXeDPCD.hpp"
+#include "IntelXeMMIO.hpp"
 
 namespace IntelXe {
 
@@ -45,6 +46,10 @@ public:
 
     bool prepareChannel(const DisplayHardwareSnapshot &hwSnap, const PhyChannelConfig &cfg);
     void reset();
+
+    // Brings up eDP DDI-A via DPCD + Link Training only when DDI_BUF_CTL_A is disabled (e.g. wake).
+    static bool ensureEdpLinkActive(IMmioAccessor &mmio, IAuxTransport &aux,
+                                    const DisplayHardwareSnapshot &hwSnap);
 
     bool isHardwareMutationEnabled() const { return false; }
     const PhyChannelState &state() const { return fState; }

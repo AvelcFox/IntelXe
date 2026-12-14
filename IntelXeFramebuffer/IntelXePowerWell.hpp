@@ -36,6 +36,7 @@ public:
     // Read-only hardware queries via IntelXeMMIO (bounded 2-sample check for Pending)
     static PowerWellDomainState readAuxA(const IntelXeMMIO &mmio);
     static PowerWellDomainState readDdiA(const IntelXeMMIO &mmio);
+    static bool requestAuxAndDdiPowerWells(IntelXeMMIO &mmio);
 #endif
 };
 
