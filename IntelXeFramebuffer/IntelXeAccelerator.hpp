@@ -82,7 +82,6 @@ public:
     uint64_t tmpTotalVRAM() override;
     uint64_t totalTextureMemory() override;
     bool isIdle() override;
-    IOReturn submitSwapCopy(IOAccelEvent *ev, IOAccelResource2 *dst, IOAccelResource2 *src) override;
     void systemWillSleep() override;
     void systemDidWake() override;
 

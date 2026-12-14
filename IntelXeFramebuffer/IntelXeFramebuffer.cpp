@@ -157,7 +157,10 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         }
     }
 
-    fEngine.addScaledLaptopModes();
+    int scaledOptIn = 0;
+    if (PE_parse_boot_argn("-intelxe_scaled_modes", &scaledOptIn, sizeof(scaledOptIn)) && scaledOptIn == 1) {
+        fEngine.addScaledLaptopModes();
+    }
 
     const IntelXe::DisplayModeDesc *active = fEngine.activeMode();
     if (!active) {

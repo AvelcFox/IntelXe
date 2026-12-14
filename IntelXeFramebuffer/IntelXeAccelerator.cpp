@@ -227,12 +227,6 @@ bool IntelXeAccelerator::isIdle() {
     return !pci->commandSubmit().isGpuBusy();
 }
 
-IOReturn IntelXeAccelerator::submitSwapCopy(IOAccelEvent *, IOAccelResource2 *, IOAccelResource2 *) {
-    // IOAccelResource2 private backing descriptor offsets are not exposed in the
-    // extracted Sequoia headers; avoid guessing undocumented ABI fields.
-    return kIOReturnUnsupported;
-}
-
 void IntelXeAccelerator::systemWillSleep() {
     XE_ACCEL_LOG("systemWillSleep()");
     IOGraphicsAccelerator2::systemWillSleep();
@@ -321,8 +315,8 @@ bool IntelXeAccelerator::configureDevice(IOPCIDevice *device) {
     XE_ACCEL_LOG("configureDevice(%p)", device);
     if (!fGpuVaAllocator) {
         fGpuVaAllocator = IORangeAllocator::withRange(
-            0x10000000ULL, 0xE0000000ULL, 4096ULL, IORangeAllocator::kLocking);
-        XE_ACCEL_LOG("GPU VA IORangeAllocator=%p [0x10000000..0xF0000000]", fGpuVaAllocator);
+            0x10000000ULL, 0x70000000ULL, 4096ULL, IORangeAllocator::kLocking);
+        XE_ACCEL_LOG("GPU VA IORangeAllocator=%p [0x10000000..0x80000000]", fGpuVaAllocator);
     }
     if (!fGpuVaAllocator) {
         XE_ACCEL_LOG("configureDevice() failed: GPU VA allocator allocation failed");
