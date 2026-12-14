@@ -47,7 +47,7 @@ IOService *IntelXePCI::probe(IOService *provider, SInt32 *score) {
 
     const uint16_t vendor = pci->configRead16(kIOPCIConfigVendorID);
     const uint16_t device = pci->configRead16(kIOPCIConfigDeviceID);
-    if (vendor != IntelXe::kIntelVendorId || device != IntelXe::kTglLpGt2DeviceId) {
+    if (vendor != IntelXe::kIntelVendorId || !IntelXe::isSupportedTglDeviceId(device)) {
         XE_LOG("probe() skipping non-matching PCI device %04x:%04x", vendor, device);
         return nullptr;
     }
@@ -469,7 +469,7 @@ bool IntelXePCI::readGpuIdentity() {
            fIdentity.classCode);
 
     return (fIdentity.vendorId == IntelXe::kIntelVendorId &&
-            fIdentity.deviceId == IntelXe::kTglLpGt2DeviceId);
+            IntelXe::isSupportedTglDeviceId(fIdentity.deviceId));
 }
 
 bool IntelXePCI::inspectPciBars() {

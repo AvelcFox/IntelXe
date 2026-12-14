@@ -163,6 +163,11 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case Regs::kTransVBlankA:
         case Regs::kTransVSyncA:
         case Regs::kPipeSrcSzA:
+        case Regs::kPipeDslA:
+        case Regs::kPipeFrmCountA:
+        case Regs::kPsCtl1A:
+        case Regs::kPsWinPos1A:
+        case Regs::kPsWinSz1A:
         case Regs::kIclDpll0Enable:
         case Regs::kTglDpll0Cfgcr0:
         case Regs::kGfxFlshCntlGen6:
@@ -172,9 +177,23 @@ bool IntelXeMMIO::isAllowedReadOnlyDisplayReg(uint32_t offset) {
         case 0x002310U: // IA_PRIMITIVES_COUNT
         case 0x002320U: // VS_INVOCATIONS_COUNT
         case 0x002348U: // PS_INVOCATIONS_COUNT
+        case Regs::kGen12GlobalMocs0:
+        case Regs::kGen12GlobalMocs1:
+        case Regs::kGen12GlobalMocs2:
+        case Regs::kGen12GlobalMocs3:
+        case Regs::kGen9LncfcMocs0:
+        case Regs::kGen9LncfcMocs1:
         case Regs::kGen12L3Alloc:
         case Regs::kGen12FfMode2:
         case Regs::kGen12CsDebugMode2:
+        case Regs::kGen6Gdrst:
+        case Regs::kRcs0RingInstdone:
+        case Regs::kRcs0RingResetCtl:
+        case Regs::kBcs0RingResetCtl:
+        case Regs::kGen11GfxMstrIrq:
+        case Regs::kGen11GtIntrDw0:
+        case Regs::kGen11RenderCopyIntrEn:
+        case Regs::kGen11DisplayIntCtl:
         case Regs::kGen8DePipeIsrA:
         case Regs::kGen8DePipeImrA:
         case Regs::kGen8DePipeIirA:
@@ -222,10 +241,28 @@ bool IntelXeMMIO::isAllowedHardwareWriteReg(uint32_t offset) {
     switch (offset) {
         case Regs::kGen12GlobalMocs0:
         case Regs::kGen12GlobalMocs1:
+        case Regs::kGen12GlobalMocs2:
+        case Regs::kGen12GlobalMocs3:
         case Regs::kGen9LncfcMocs0:
+        case Regs::kGen9LncfcMocs1:
         case Regs::kGen12L3Alloc:
         case Regs::kGen12FfMode2:
         case Regs::kGen12CsDebugMode2:
+        case Regs::kGen6Gdrst:
+        case Regs::kRcs0RingResetCtl:
+        case Regs::kBcs0RingResetCtl:
+        case Regs::kPwrWellCtlDriver:
+        case Regs::kIclPwrWellCtlAux2:
+        case Regs::kIclPwrWellCtlDdi2:
+        case Regs::kPchPpControl:
+        case Regs::kPsCtl1A:
+        case Regs::kPsWinPos1A:
+        case Regs::kPsWinSz1A:
+        case Regs::kGen11GfxMstrIrq:
+        case Regs::kGen11RenderCopyIntrEn:
+        case Regs::kGen11DisplayIntCtl:
+        case Regs::kGen8DePipeImrA:
+        case Regs::kGen8DePipeIerA:
         case Regs::kDdiAuxCtlA:
         case Regs::kDdiAuxDataA0:
         case 0x64018U:

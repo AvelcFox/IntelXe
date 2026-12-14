@@ -15,6 +15,16 @@ constexpr uint32_t kTransVTotalA            = 0x6000C; // TRANS_VTOTAL_A
 constexpr uint32_t kTransVBlankA            = 0x60010; // TRANS_VBLANK_A
 constexpr uint32_t kTransVSyncA             = 0x60014; // TRANS_VSYNC_A
 constexpr uint32_t kPipeSrcSzA              = 0x6001C; // PIPE_SRCSZ_A: ((w-1)<<16)|(h-1)
+constexpr uint32_t kPipeDslA                = 0x70000; // PIPE_DSL(PIPE_A): current scanline
+constexpr uint32_t kPipeFrmCountA           = 0x70040; // PIPE_FRMCOUNT_G4X(PIPE_A)
+
+// --- Gen12 Pipe Scaler 1 (Pipe A) ---
+constexpr uint32_t kPsCtl1A                 = 0x68180; // SKL_PS_CTRL(PIPE_A, 0)
+constexpr uint32_t kPsWinPos1A              = 0x68170; // SKL_PS_WIN_POS(PIPE_A, 0)
+constexpr uint32_t kPsWinSz1A               = 0x68174; // SKL_PS_WIN_SZ(PIPE_A, 0)
+constexpr uint32_t kPsCtlScalerEn           = (1U << 31);
+constexpr uint32_t kPsCtlBindingPipe        = 0U;      // Bits [27:25] = 0 (Pipe A)
+constexpr uint32_t kPsCtlFilterMedium       = 0U;      // Bits [24:23] = 0 (Medium multi-tap)
 
 constexpr uint32_t kTransConfA              = 0x70008; // TRANS_CONF_A: bit 31 Enable, bit 30 State
 constexpr uint32_t kTransConfEnable         = (1U << 31);
@@ -94,7 +104,8 @@ constexpr uint32_t kPpSequenceShift         = 28U;
 constexpr uint32_t kPpCycleDelayActive      = (1U << 27);
 constexpr uint32_t kPpSequenceStateMask     = 0x0FU;        // [3:0] PP_SEQUENCE_STATE
 
-constexpr uint32_t kPchPpControl            = 0xC7204; // PP_CONTROL (read-only in Stage 2.4.1.1)
+constexpr uint32_t kPchPpControl            = 0xC7204; // PP_CONTROL
+constexpr uint32_t kPpControlUnlockKey      = 0xABCD0000U;
 constexpr uint32_t kEdpForceVdd             = (1U << 3);
 constexpr uint32_t kPpPanelPowerOn          = (1U << 0);
 
@@ -111,9 +122,13 @@ constexpr uint32_t kEdpPsrCtlA              = 0x60800; // EDP_PSR_CTL(TRANSCODER
 constexpr uint32_t kEdpPsr2CtlA             = 0x60900; // EDP_PSR2_CTL(TRANSCODER_A)
 constexpr uint32_t kEdpPsrEnable            = (1U << 31);
 
-// --- Display Engine Pipe A Interrupts ---
+// --- Display & GT Interrupts (Gen11 / Gen12) ---
 constexpr uint32_t kGen11GfxMstrIrq         = 0x190010; // GEN11_GFX_MSTR_IRQ
+constexpr uint32_t kGen11GfxMstrIrqEnable   = (1U << 31);
+constexpr uint32_t kGen11GtIntrDw0          = 0x190018; // GEN11_GT_INTR_DW0
+constexpr uint32_t kGen11RenderCopyIntrEn   = 0x190030; // GEN11_RENDER_COPY_INTR_ENABLE
 constexpr uint32_t kGen11DisplayIntCtl      = 0x44200;  // GEN11_DISPLAY_INT_CTL
+constexpr uint32_t kGen11DisplayIntEnable   = (1U << 31);
 constexpr uint32_t kGen8DePipeIsrA          = 0x44400;  // GEN8_DE_PIPE_ISR(PIPE_A)
 constexpr uint32_t kGen8DePipeImrA          = 0x44404;  // GEN8_DE_PIPE_IMR(PIPE_A)
 constexpr uint32_t kGen8DePipeIirA          = 0x44408;  // GEN8_DE_PIPE_IIR(PIPE_A)
@@ -125,6 +140,8 @@ constexpr uint32_t kCurCtlA                 = 0x70080;  // CURCNTR(PIPE_A)
 constexpr uint32_t kCurBaseA                = 0x70084;  // CURBASE(PIPE_A): GGTT addr [31:12]
 constexpr uint32_t kCurPosA                 = 0x70088;  // CURPOS(PIPE_A): [31]=Ysign, [27:16]=Y, [15]=Xsign, [11:0]=X
 constexpr uint32_t kCurCtlModeDisable       = 0x00U;
+constexpr uint32_t kCurCtlMode128x128Argb   = 0x22U;    // MCURSOR_MODE_128_ARGB_AX
+constexpr uint32_t kCurCtlMode256x256Argb   = 0x23U;    // MCURSOR_MODE_256_ARGB_AX
 constexpr uint32_t kCurCtlMode64x64Argb     = 0x27U;    // MCURSOR_MODE_64_ARGB_AX
 constexpr uint32_t kCurCtlNormalGamma       = (1U << 26); // MCURSOR_GAMMA_ENABLE (optional)
 constexpr uint32_t kCurPosSignBit           = (1U << 15);
@@ -146,14 +163,25 @@ constexpr uint32_t kBxtBlcPwmDuty1      = 0xC8258; // BXT_BLC_PWM_DUTY(0)
 // --- Gen12 Tiger Lake MOCS cache policy ---
 constexpr uint32_t kGen12GlobalMocs0       = 0x04000U; // GEN12_GLOBAL_MOCS(0)
 constexpr uint32_t kGen12GlobalMocs1       = 0x04004U; // GEN12_GLOBAL_MOCS(1)
+constexpr uint32_t kGen12GlobalMocs2       = 0x04008U; // GEN12_GLOBAL_MOCS(2)
+constexpr uint32_t kGen12GlobalMocs3       = 0x0400CU; // GEN12_GLOBAL_MOCS(3)
 constexpr uint32_t kGen9LncfcMocs0         = 0x0B020U; // GEN9_LNCFCMOCS(0), entries 0 and 1
+constexpr uint32_t kGen9LncfcMocs1         = 0x0B024U; // GEN9_LNCFCMOCS(1), entries 2 and 3
 constexpr uint32_t kGen12MocsPteControl    = 0x00000000U; // LE_0_PAGETABLE | LE_TC_0_PAGETABLE
 constexpr uint32_t kGen12MocsPteL3cc       = 0x00000010U; // L3_1_UC
 constexpr uint32_t kGen12MocsPteL3ccPair   =
     kGen12MocsPteL3cc | (kGen12MocsPteL3cc << 16U); // MOCS indices 0 and 1
+constexpr uint32_t kGen12MocsWbLlcControl  = 0x00000037U; // LE_3_WB | LE_TC_1_LLC | LE_LRUM(3)
+constexpr uint32_t kGen12MocsWbL3cc        = 0x00000030U; // L3_3_WB
+constexpr uint32_t kGen12MocsWbL3ccPair    =
+    kGen12MocsWbL3cc | (kGen12MocsWbL3cc << 16U);   // MOCS indices 2 and 3
 constexpr uint32_t kGen12L3Alloc           = 0x0B134U; // TGL L3ALLOC (URB=32, ALL=88)
 constexpr uint32_t kGen12FfMode2           = 0x06604U; // TGL FF_MODE2 (Wa_16011163337)
 constexpr uint32_t kGen12CsDebugMode2      = 0x020D8U; // TGL CS_DEBUG_MODE2
+constexpr uint32_t kGen6Gdrst              = 0x0941CU; // GEN6_GDRST (GRDOM_RENDER=bit1, GRDOM_BLT=bit2)
+constexpr uint32_t kRcs0RingInstdone       = 0x0206CU; // RING_INSTDONE(RCS0)
+constexpr uint32_t kRcs0RingResetCtl       = 0x020D0U; // RING_RESET_CTL(RCS0)
+constexpr uint32_t kBcs0RingResetCtl       = 0x220D0U; // RING_RESET_CTL(BCS0)
 
 // --- Stage G: Tiger Lake (Gen12) GT Forcewake & Engine Discovery ---
 constexpr uint32_t kForcewakeRenderGen9     = 0x0A278; // FORCEWAKE_RENDER_GEN9

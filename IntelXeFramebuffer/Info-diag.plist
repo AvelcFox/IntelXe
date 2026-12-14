@@ -27,7 +27,7 @@
             <key>IOClass</key>
             <string>IntelXePCI</string>
             <key>IOPCIPrimaryMatch</key>
-            <string>0x9a788086</string>
+            <string>0x9a788086 0x9a408086 0x9a498086 0x9a598086 0x9a608086 0x9a688086 0x9a708086 0x9ac08086 0x9ac98086 0x9ad98086 0x9af88086</string>
             <key>IOProbeScore</key>
             <integer>10000</integer>
             <key>IOProviderClass</key>

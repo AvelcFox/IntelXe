@@ -129,7 +129,7 @@ IOService *IntelXeAccelerator::probe(IOService *provider, SInt32 *score) {
     }
     const uint16_t vendor = pci->configRead16(kIOPCIConfigVendorID);
     const uint16_t device = pci->configRead16(kIOPCIConfigDeviceID);
-    if (vendor != IntelXe::kIntelVendorId || device != IntelXe::kTglLpGt2DeviceId) {
+    if (vendor != IntelXe::kIntelVendorId || !IntelXe::isSupportedTglDeviceId(device)) {
         return nullptr;
     }
 
