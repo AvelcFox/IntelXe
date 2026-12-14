@@ -92,12 +92,15 @@ IOReturn IntelXeFramebuffer::enableController(void) {
         return kIOReturnError;
     }
 
-    // Attempt live EDID over DDI_AUX_A; if AUX is disabled or fails, synthesize a valid
-    // 1920x1080@60Hz eDP EDID 1.4 so WindowServer sees real 60 Hz timings.
+    // Attempt live EDID over DDI_AUX_A only when opted in (-intelxe_live_aux=1);
+    // by default synthesize a valid 1920x1080@60Hz eDP EDID 1.4 without touching AUX MMIO at boot.
     IntelXe::AuxStatus auxSt = IntelXe::AuxStatus::Disabled;
-    IntelXe::IAuxTransport *liveAux = fProvider->auxTransport();
-    if (liveAux) {
-        auxSt = IntelXe::IntelXeDisplayEngine::readEdidBlockOverAux(*liveAux, 0, fEdidBlock0);
+    int liveAuxOptIn = 0;
+    if (PE_parse_boot_argn("-intelxe_live_aux", &liveAuxOptIn, sizeof(liveAuxOptIn)) && liveAuxOptIn == 1) {
+        IntelXe::IAuxTransport *liveAux = fProvider->auxTransport();
+        if (liveAux) {
+            auxSt = IntelXe::IntelXeDisplayEngine::readEdidBlockOverAux(*liveAux, 0, fEdidBlock0);
+        }
     }
     if (auxSt == IntelXe::AuxStatus::Ok &&
         fEngine.configureFromEdid(fEdidBlock0, sizeof(fEdidBlock0))) {
@@ -407,6 +410,12 @@ bool IntelXeFramebuffer::applyHardwareDisplayMode(const IntelXe::DisplayModeDesc
         return false;
     }
 
+    // Native mode matches the live UEFI GOP Pipe A timings: do not touch PIPE_SRCSZ_A or PS_CTL_1_A
+    // on an active eDP pipe; only switch PLANE_SURF_A to our framebuffer backing.
+    if (mode.width == fNativeWidth && mode.height == fNativeHeight) {
+        return fProvider->setScanoutVisible(true);
+    }
+
     auto &mmio = fProvider->mmio();
     const uint32_t strideUnits = (mode.bytesPerRow / 64U) & IntelXe::Regs::kPlaneStrideMask;
     const uint32_t planeSize   = ((mode.height - 1U) << 16) | (mode.width - 1U);
@@ -419,17 +428,13 @@ bool IntelXeFramebuffer::applyHardwareDisplayMode(const IntelXe::DisplayModeDesc
         return false;
     }
 
-    if (mode.width == fNativeWidth && mode.height == fNativeHeight) {
-        ok = mmio.write32(IntelXe::Regs::kPsCtl1A, 0U);
-    } else {
-        const uint32_t winSz = (fNativeWidth << 16) | fNativeHeight;
-        const uint32_t psCtl = IntelXe::Regs::kPsCtlScalerEn |
-                               IntelXe::Regs::kPsCtlBindingPipe |
-                               IntelXe::Regs::kPsCtlFilterMedium;
-        ok = mmio.write32(IntelXe::Regs::kPsWinPos1A, 0U) &&
-             mmio.write32(IntelXe::Regs::kPsWinSz1A, winSz) &&
-             mmio.write32(IntelXe::Regs::kPsCtl1A, psCtl);
-    }
+    const uint32_t winSz = (fNativeWidth << 16) | fNativeHeight;
+    const uint32_t psCtl = IntelXe::Regs::kPsCtlScalerEn |
+                           IntelXe::Regs::kPsCtlBindingPipe |
+                           IntelXe::Regs::kPsCtlFilterMedium;
+    ok = mmio.write32(IntelXe::Regs::kPsWinPos1A, 0U) &&
+         mmio.write32(IntelXe::Regs::kPsWinSz1A, winSz) &&
+         mmio.write32(IntelXe::Regs::kPsCtl1A, psCtl);
     if (!ok) {
         return false;
     }

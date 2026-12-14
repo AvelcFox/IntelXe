@@ -336,12 +336,12 @@ bool IntelXePCI::start(IOService *provider) {
 #else
                 if (noFbMode && wantDiagPattern) {
                     IOSleep(3000);
-                    setScanoutVisible(false);
-                    XE_LOG("Diagnostic test pattern (-intelxe_nofb) auto-restored to GOP after 3s");
-                } else {
-                    XE_LOG("Seamless GOP-to-Framebuffer scanout active at GGTT 0x%llx",
-                           static_cast<unsigned long long>(fGopScanout.result().newGgttOffset));
                 }
+                // Restore GOP scanout immediately so XNU verbose boot console stays live;
+                // IntelXeFramebuffer switches PLANE_SURF_A to our backing once WindowServer sets mode.
+                setScanoutVisible(false);
+                XE_LOG("Restored GOP scanout during boot; IntelXe scanout armed at GGTT 0x%llx",
+                       static_cast<unsigned long long>(fGopScanout.result().newGgttOffset));
 #endif
             } else {
                 // Initialization can fail after one or more managers have already

@@ -81,9 +81,9 @@ public:
     static constexpr uint32_t kRcsMagic0           = 0x3D3D0001U;
     static constexpr uint32_t kRcsMagic1           = 0x3D3D3D3DU;
     static constexpr uint32_t kPollTries           = 500U;
-    static constexpr uint64_t kArenaBaseVa         = 0x0000000001000000ULL; // 16 MB Arena [16 MB .. 32 MB)
-    static constexpr uint32_t kArenaChunkCount     = 16U;
-    static constexpr uint32_t kArenaChunkBytes     = 1024U * 1024U;
+    static constexpr uint64_t kArenaBaseVa         = 0x0000000001000000ULL; // 1 MB Arena [16 MB .. 17 MB)
+    static constexpr uint32_t kArenaChunkCount     = 4U;
+    static constexpr uint32_t kArenaChunkBytes     = 256U * 1024U;
     static constexpr uint32_t kArenaTotalBytes     = kArenaChunkCount * kArenaChunkBytes;
     static constexpr uint32_t kMaxSectionBytes     = 65536U;                // 64 KB max per state/ISA section
     static constexpr uint32_t kMaxBatchBytes       = 262144U;               // 256 KB max command batch
