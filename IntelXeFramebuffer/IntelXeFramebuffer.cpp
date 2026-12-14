@@ -268,6 +268,8 @@ IODeviceMemory *IntelXeFramebuffer::getApertureRange(IOPixelAperture aperture) {
         if (apPhys == 0) {
             return nullptr;
         }
+        // Switch PLANE_SURF_A to our scanout backing when WindowServer maps the system aperture.
+        (void)fProvider->setScanoutVisible(true);
         return IODeviceMemory::withRange(
             apPhys,
             static_cast<IOPhysicalLength>(gopSurf->layout.surfaceSizeBytes));
@@ -695,6 +697,9 @@ IOReturn IntelXeFramebuffer::setInterruptState(void *interruptRef, UInt32 state)
         fVblIrq.enabled = (state != 0);
         if (fVblTimer) {
             if (fVblIrq.enabled && !fStopped) {
+                if (fUseGopScanoutBacking && fProvider) {
+                    (void)fProvider->setScanoutVisible(true);
+                }
                 fVblTimer->setTimeoutUS(16667U);
             } else {
                 fVblTimer->cancelTimeout();
