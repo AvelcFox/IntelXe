@@ -233,8 +233,25 @@ bool IntelXeCommandSubmit::initialize(IMmioAccessor *mmio,
         return writesOk && flushOk;
     };
 
-    auto isSafeToClaimPte = [](uint64_t pte, uint32_t entry) {
+    // Detect uniform UEFI scratch-page PTE in upper aperture (>= 128 MB) so context
+    // and back-buffer GGTT claims succeed on firmware that pre-fills unused GGTT with a scratch page.
+    uint64_t scratchPte = 0ULL;
+    if (ggttBaseEntry >= 0x8000U) {
+        uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL, p3 = 0ULL;
+        if (ggttBackend->readPte(ggttBaseEntry, p0) &&
+            ggttBackend->readPte(ggttBaseEntry + 1U, p1) &&
+            ggttBackend->readPte(ggttBaseEntry + 2U, p2) &&
+            ggttBackend->readPte(ggttBaseEntry + 3U, p3) &&
+            p0 != 0ULL && p0 == p1 && p1 == p2 && p2 == p3) {
+            scratchPte = p0;
+        }
+    }
+
+    auto isSafeToClaimPte = [scratchPte](uint64_t pte, uint32_t entry) {
         if (pte == 0ULL) {
+            return true;
+        }
+        if (scratchPte != 0ULL && entry >= 0x8000U && pte == scratchPte) {
             return true;
         }
         const DecodedGgttPte dec = IntelXeGGTT::decodePte(pte);

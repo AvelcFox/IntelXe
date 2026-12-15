@@ -198,6 +198,43 @@ bool IntelXeGopScanout::findFreeGgttRange(const IGgttBackend &ggttBackend, uint3
                 return true;
             }
         }
+
+        // Pass 4: Uniform UEFI firmware scratch-page fill in upper aperture [128 MB .. 256 MB).
+        // Tiger Lake UEFI GOP commonly pre-populates all unused GGTT entries with a single
+        // identical scratch-page PTE (e.g. 0x0000000274060001 repeated >40,000 times).
+        // A real linear framebuffer or active buffer maps distinct ascending physical pages,
+        // never thousands of identical PTEs pointing to the exact same 4 KB physical page.
+        uint64_t prevPte = 0ULL;
+        uint32_t sameRun = 0U;
+        uint32_t sameStart = upperStart;
+        uint64_t gopFirstPte = 0ULL;
+        (void)ggttBackend.readPte(gopSurfEntry, gopFirstPte);
+        const uint32_t requiredScratchRun = (pageCount + 64U > 8192U) ? (pageCount + 64U) : 8192U;
+        for (uint32_t entry = upperStart; entry < upperEnd; ++entry) {
+            if (static_cast<uint64_t>(entry) >= gopSurfEntry &&
+                static_cast<uint64_t>(entry) < gopEnd) {
+                sameRun = 0U;
+                prevPte = 0ULL;
+                continue;
+            }
+            uint64_t pte = 0ULL;
+            if (!ggttBackend.readPte(entry, pte) || pte == 0ULL || pte == gopFirstPte) {
+                sameRun = 0U;
+                prevPte = 0ULL;
+                continue;
+            }
+            if (sameRun > 0U && pte == prevPte) {
+                ++sameRun;
+                if (sameRun >= requiredScratchRun) {
+                    outStartEntry = sameStart;
+                    return true;
+                }
+            } else {
+                prevPte = pte;
+                sameStart = entry;
+                sameRun = 1U;
+            }
+        }
     }
 
     return false;

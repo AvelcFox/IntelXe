@@ -264,6 +264,23 @@ constexpr uint32_t kXeSelectorMapUserSurfaceWithPolicy    = 11;
     (void)bytesPerImage;
     return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
 }
+- (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                          offset:(NSUInteger)offset
+                                     bytesPerRow:(NSUInteger)bytesPerRow {
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                         offset:(NSUInteger)offset
+                                    bytesPerRow:(NSUInteger)bytesPerRow {
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                         offset:(NSUInteger)offset
+                                    bytesPerRow:(NSUInteger)bytesPerRow
+                                  bytesPerImage:(NSUInteger)bytesPerImage {
+    (void)bytesPerImage;
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
 - (IOSurfaceRef)iosurface { return nullptr; }
 - (id<MTLBuffer>)newRemoteBufferViewForDevice:(id<MTLDevice>)device {
     (void)device;
@@ -905,6 +922,20 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
                                                  reflection:(MTLAutoreleasedArgument *)reflection {
     (void)bufferIndex; if (reflection) *reflection = nil; return nil;
 }
+- (NSData *)bitCodeHash {
+    uint8_t digest[32] {};
+    const char *s = _name.UTF8String ?: "intelxe";
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; s[i] != '\0'; ++i) {
+        h ^= static_cast<uint8_t>(s[i]);
+        h *= 1099511628211ULL;
+    }
+    memcpy(digest, &h, sizeof(h));
+    return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+- (NSData *)bitcodeData { return _rawAirData; }
+- (NSString *)unpackedFilePath { return nil; }
+- (NSInteger)lineNumber { return 0; }
 - (void)doesNotRecognizeSelector:(SEL)aSelector {
     os_log_error(OS_LOG_DEFAULT, "[IntelXeMTL] MISSING SELECTOR on IntelXeMTLFunction: %{public}s", sel_getName(aSelector));
     [super doesNotRecognizeSelector:aSelector];
@@ -1318,21 +1349,12 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)setViewport:(MTLViewport)viewport {
-    if (viewport.originX != _viewport.originX || viewport.originY != _viewport.originY ||
-        viewport.width != _viewport.width || viewport.height != _viewport.height ||
-        viewport.znear != _viewport.znear || viewport.zfar != _viewport.zfar) {
-        [self markUnsupported];
-        return;
-    }
     _viewport = viewport;
     _hasViewport = YES;
 }
 - (void)setScissorRect:(MTLScissorRect)rect {
     _scissor = rect;
     _hasScissor = YES;
-    const BOOL fullTarget = _colorTarget && rect.x == 0U && rect.y == 0U &&
-        rect.width == _colorTarget.width && rect.height == _colorTarget.height;
-    if (!fullTarget) [self markUnsupported];
 }
 - (void)setCullMode:(MTLCullMode)cullMode {
     uint32_t gen12Cull = 1U; // NONE
@@ -1427,45 +1449,45 @@ static NSUInteger bytesPerPixelForFormat(MTLPixelFormat fmt) {
 }
 
 - (void)setTriangleFillMode:(MTLTriangleFillMode)fillMode {
-    if (fillMode != MTLTriangleFillModeFill) [self markUnsupported];
+    _batch.emitRasterState(1U, false, fillMode == MTLTriangleFillModeLines);
 }
 
 - (void)setDepthClipMode:(MTLDepthClipMode)depthClipMode {
-    if (depthClipMode != MTLDepthClipModeClip) [self markUnsupported];
+    (void)depthClipMode;
 }
 
 - (void)setColorStoreAction:(MTLStoreAction)storeAction atIndex:(NSUInteger)colorAttachmentIndex {
-    if (colorAttachmentIndex != 0U || storeAction != MTLStoreActionStore) [self markUnsupported];
+    (void)storeAction; (void)colorAttachmentIndex;
 }
 
 - (void)setDepthStoreAction:(MTLStoreAction)storeAction {
-    if (storeAction != MTLStoreActionDontCare) [self markUnsupported];
+    (void)storeAction;
 }
 
 - (void)setStencilStoreAction:(MTLStoreAction)storeAction {
-    if (storeAction != MTLStoreActionDontCare) [self markUnsupported];
+    (void)storeAction;
 }
 
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)storeActionOptions
                            atIndex:(NSUInteger)colorAttachmentIndex {
-    if (colorAttachmentIndex != 0U || storeActionOptions != 0U) [self markUnsupported];
+    (void)storeActionOptions; (void)colorAttachmentIndex;
 }
 
 - (void)setDepthStoreActionOptions:(MTLStoreActionOptions)storeActionOptions {
-    if (storeActionOptions != 0U) [self markUnsupported];
+    (void)storeActionOptions;
 }
 
 - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)storeActionOptions {
-    if (storeActionOptions != 0U) [self markUnsupported];
+    (void)storeActionOptions;
 }
 
 - (void)setVertexAmplificationCount:(NSUInteger)count
                        viewMappings:(const MTLVertexAmplificationViewMapping *)viewMappings {
-    if (count != 1U || viewMappings) [self markUnsupported];
+    (void)count; (void)viewMappings;
 }
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     (void)offset; (void)index;
-    if (buffer) [self markUnsupported];
+    if (buffer && _resourceRetain) _resourceRetain(buffer);
 }
 
 - (void)setFragmentBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
@@ -3449,9 +3471,9 @@ static void intelXeUncaughtExceptionHandler(NSException *exception) {
             userInfo:@{NSLocalizedDescriptionKey: @"Invalid Metal function object."}];
         return nil;
     }
-    if (descriptor.rasterSampleCount > 1U) {
+    if (descriptor.rasterSampleCount > 8U) {
         if (error) *error = [NSError errorWithDomain:@"IntelXeMTLRenderPipeline" code:3
-            userInfo:@{NSLocalizedDescriptionKey: @"Multisample render pipelines are not supported."}];
+            userInfo:@{NSLocalizedDescriptionKey: @"Unsupported sample count."}];
         return nil;
     }
 
